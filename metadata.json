@@ -1,0 +1,38 @@
+{
+  "name": "locobrain",
+  "display_name": "LocoBrain",
+  "version": "0.1.0",
+  "type": "ui_qml",
+  "interface": "universal",
+  "category": "productivity",
+  "description": "A private assistant that knows your stuff. Organise work into projects and chat with local AI models through AI Gateway. Everything stays on this device.",
+  "main": "locobrain_plugin",
+  "icon": "icons/icon.png",
+  "view": "qml/Main.qml",
+  "dependencies": [],
+  "codegen": {
+    "rep": "src/locobrain.rep"
+  },
+  "nix": {
+    "packages": {
+      "build": [
+        "sqlite"
+      ],
+      "runtime": [
+        "sqlite",
+        "nlohmann_json"
+      ]
+    },
+    "external_libraries": [],
+    "cmake": {
+      "find_packages": [
+        "SQLite3"
+      ],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": [
+        "SQLite::SQLite3"
+      ]
+    }
+  }
+}

@@ -1,0 +1,35 @@
+// LocoBrain backend <-> view contract (Qt Remote Objects).
+//
+// The C++ backend (LocobrainBackend, src/locobrain_backend.*) runs in its own
+// ui-host process and is the source; the QML view holds a replica. repc
+// generates LocobrainSimpleSource from this file.
+//
+// Conventions:
+//   - Structured data crosses as JSON text.
+//   - SLOTs return JSON: {"ok": true, ...} or {"ok": false, "error": "..."}.
+//   - Startup state is read with a SLOT, not announced with a SIGNAL: QtRO
+//     forwards a signal only to replicas connected when it is emitted, so a
+//     view that connects late would miss it.
+//
+// Grows milestone by milestone (docs/DEVELOPMENT.md, section 5):
+//   1.1 skeleton (this), 1.3 projects, 1.4 chats and messages.
+
+class Locobrain
+{
+    // ── Status ────────────────────────────────────────────────────────────────
+
+    // LocoBrain's version, from metadata.json (LOCOBRAIN_VERSION). Settings
+    // shows it as "LocoBrain 0.1.0".
+    PROP(QString appVersion="" READONLY)
+
+    // True once the backend has started (from 1.2: and its database is open).
+    PROP(bool ready=false READONLY)
+
+    // One line for the view while starting: "Starting…", "Ready", or what
+    // went wrong. Never contains user content.
+    PROP(QString status="Starting…" READONLY)
+
+    // First call the view makes once its replica is connected:
+    //   {"ok": true, "version": "0.1.0", "ready": true, "status": "Ready"}
+    SLOT(QString hello())
+}

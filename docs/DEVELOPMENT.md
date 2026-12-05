@@ -1,0 +1,383 @@
+# LocoBrain: Developer Guide
+
+The working document for building LocoBrain. The product design lives in [README.md](../README.md) (V1 design); this guide says **what we build, in what order, how, and how we know it's done**. Update it as decisions are made.
+
+> **Current phase: Phase 1, the chat interface and the Basecamp app UI.** Memory, retrieval, MCP and sync come later (section 9).
+
+---
+
+## Contents
+
+1. [Phase 1 goal](#1-phase-1-goal)
+2. [Architecture for Phase 1](#2-architecture-for-phase-1)
+3. [Talking to AI Gateway](#3-talking-to-ai-gateway)
+4. [Data and storage](#4-data-and-storage)
+5. [Backend ↔ view contract](#5-backend--view-contract)
+6. [UI](#6-ui)
+7. [Repository layout](#7-repository-layout)
+8. [Phase 1 milestones](#8-phase-1-milestones)
+9. [Later phases](#9-later-phases)
+10. [Engineering rules](#10-engineering-rules)
+11. [Build, run, test](#11-build-run-test)
+12. [Decisions log](#12-decisions-log)
+13. [Open questions](#13-open-questions)
+
+---
+
+## 1. Phase 1 goal
+
+**A user installs LocoBrain in Basecamp, creates a project, and chats with a local model through AI Gateway. Conversations are saved per project and are there after a restart.**
+
+In scope:
+- Projects: create, rename, delete; a short **project instructions** field (sent as the system prompt for that project's chats).
+- Conversations: several per project; new, rename, delete.
+- Chat: send, **streamed** answer, stop generation, retry, error states.
+- Model choice: default model in settings, override per project.
+- AI Gateway status: detect whether it is installed and has a working provider; guide the user if not.
+- Everything stored locally in the instance's data folder.
+
+Out of scope for Phase 1 (designed in V1, built later):
+- Memory extraction, facts, graph, retrieval.
+- Sources (file import, notes).
+- Privacy modes beyond "everything is local" (no external access exists yet, so every project is effectively Private).
+- MCP server, tokens, access log.
+- Logos Storage backup, Delivery sync.
+- Encryption at rest (Phase 2; see [Decisions log](#12-decisions-log)).
+
+Phase 1 is deliberately useful on its own: a private, project-organised chat app on local models, the base the memory features plug into.
+
+---
+
+## 2. Architecture for Phase 1
+
+Same proven shape as Forumer: **one `ui_qml` module**, with the logic in a plain C++20 library inside it.
+
+```
+┌─ Basecamp ───────────────────────────────────────────────┐
+│  QML view (src/qml)                                       │
+│    ChatStore.qml          the view's data layer           │
+│    GatewayClient.qml ─────────────────────────────────────┼──▶ ai_gateway_core ──▶ Ollama (local)
+│        │  Qt Remote Objects (src/locobrain.rep)           │     (logos.callModuleAsync)
+└────────┼──────────────────────────────────────────────────┘
+┌────────▼─────────────────────────────┐
+│ ui-host: LocoBrainBackend (C++)      │
+│   storage, prompt assembly, history  │
+│   links locobrain_core               │
+└───────────────┬──────────────────────┘
+                │
+        $LOGOS_USER_DIR/module_data/locobrain/locobrain.sqlite3
+```
+
+| Part | Role |
+|---|---|
+| **`lib/locobrain_core`** | Plain C++20, no Qt, no UI: project and conversation stores (SQLite), prompt assembly (instructions + history window), gateway request/response shapes (JSON), title generation rules. Unit-tested. Becomes the memory engine in Phase 2. |
+| **`src/locobrain_backend.*`** | The Basecamp backend: stores projects, chats and messages, assembles the prompt for each turn, saves finished answers, runs DB work off the UI thread, exposes state through the `.rep` contract. |
+| **`src/qml/GatewayClient.qml`** | The **Model client** from V1: the only code that talks to a model, via `logos.callModuleAsync` (section 3). Switching transport or adding providers (e.g. Venice later) touches one place. |
+| **`src/qml`** | The interface. `ChatStore.qml` turns backend properties and signals into what screens show. |
+
+**Why one `ui_qml` module now, not core + UI modules:** it builds and ships as one package, like Forumer. When Phase 3 needs a long-running process for the MCP server, `locobrain_core` can be wrapped as its own core module (DhunTwin pattern) without rewriting it, because it has no Qt or UI dependencies.
+
+**Language:** the backend is **C++20** throughout: `locobrain_core`, the Basecamp backend, the gateway client and (in Phase 3) the `locobrain-mcp` helper. This matches logos-module-builder and the Forumer/DhunTwin toolchain (Nix, CMake, generated glue).
+
+---
+
+## 3. Talking to AI Gateway
+
+**Milestone 1.0 done (2026-12-06).** Source: the installed modules' own contract, `ai_gateway_core.lidl` (core **0.1.10**, UI **0.1.13**), and how AI Gateway's own view calls it. Tested against Basecamp **0.4.1**.
+
+### The API (ai_gateway_core.lidl)
+```
+about() presets() connectors() saveConnector(json) removeConnector(id) testConnector(id)
+models() refreshModels()
+chat(caller, requestJson)            -> starts a job
+job(jobId)                           -> full state of a job
+jobDelta(jobId, sinceChars)          -> text after a given length
+cancel(jobId)
+settings() setSettings(json) serverInfo() rotateServerToken() usage()
+openSession(caller, json) sessionChat(sessionId, json) sessions() closeSession(sessionId)
+event jobUpdate(watchId, updateJson)   // "something changed", carries no text
+event modelsChanged(modelsJson)
+```
+Every method takes and returns JSON text.
+
+### How a chat works
+1. `chat("locobrain", {"model": "...", "messages": [{role, content}], "minPrivacy": "local", "temperature"?, "maxTokens"?})`
+   → `{"ok": true, "jobId": "...", "watchId": "..."}` or `{"ok": false, "error": "..."}`.
+2. Inference outlives the module-call timeout, so the answer comes as a **job**. `jobUpdate(watchId, …)` only says something changed: events are visible to every module, so they never carry content.
+3. Read the job with `job(jobId)` → `{ok, state, text, model, connector, privacy, error, usage, stats}`. `state` is `running`, `done`, `error` or `cancelled`; `text` is the whole answer so far. (`jobDelta(jobId, sinceChars)` returns only the new part: use it so long answers don't resend everything.)
+4. Poll on each `jobUpdate` for our `watchId`, plus every ~400 ms while a job runs (AI Gateway's own view does both).
+5. **Stop** = `cancel(jobId)`; the job ends as `cancelled`.
+
+### Models
+`models()` → `[{id, name, connectorName, privacy, privacyRank, privacyNote?}]`; `modelsChanged` fires when the list changes. `settings().defaultModel` is the user's default.
+
+### Privacy tiers: how LocoBrain enforces "local"
+Tiers, least to most private: `standard`, `no-retention`, `tee`, `tee-e2ee`, `local`. The core's routing **never goes below the `minPrivacy` a caller asks for**. So LocoBrain sends `"minPrivacy": "local"` on every request by default: even if the user has remote providers configured in AI Gateway, LocoBrain's chats can only run on local models. A future "enhanced" mode (e.g. Venice) would lower this per project, explicitly.
+
+### Things to know
+- **User instructions get added.** AI Gateway lets the user set global and per-app instructions (`settings().instructions`); the core adds them after the app's system prompt. LocoBrain's prompt must not assume it is the only system text.
+- **Per-app usage** is counted by `caller`; LocoBrain always passes `"locobrain"`.
+- **No embeddings.** The contract has no embedding method. Phase 2 gets embeddings from Ollama's local API directly (or a bundled model). Decided by this spike.
+- **Sessions API** (`openSession`/`sessionChat`) is for the `ai.session` intent with a consent screen. LocoBrain manages its own history, so it uses plain `chat`.
+- **Intents** (`ai.ask`, `ai.chat`) go through AI Gateway's UI with a consent prompt per request: right for occasional calls from other apps, wrong for a chat app. LocoBrain calls the core directly.
+
+### Where the Model client lives
+AI Gateway's own view calls the core from QML with `logos.callModuleAsync("ai_gateway_core", method, args, callback, timeoutMs)`. That needs **no build-time dependency** on vpavlin's source. A C++ client would need the typed SDK wrapper, which `logos-module-builder` generates from a dependency's flake input (how Forumer calls `delivery_module`), and AI Gateway's source isn't published.
+
+**Decision:** the Model client is one QML file, `src/qml/GatewayClient.qml`: the only code that talks to models. The C++ backend keeps everything else (storage, prompt assembly, history). The client asks the backend for the assembled messages, runs the job, and hands the finished text back to be stored.
+
+### Runtime prerequisites
+- AI Gateway + AI Gateway (core) installed (from `https://apps.vpavlin.xyz/logos-repo.json`).
+- Ollama running with at least one chat model pulled, and connected in AI Gateway → Connectors. (On the dev Mac, `ollama list` was empty on 2026-12-06: pull a model first.)
+
+## 4. Data and storage
+
+One SQLite file per Basecamp instance:
+
+```
+$LOGOS_USER_DIR/module_data/locobrain/      (0700)
+└── locobrain.sqlite3                       (0600)
+```
+Fall back to the system app-data folder when Basecamp sets no `LOGOS_USER_DIR`.
+
+### Phase 1 schema
+Forward-compatible with the README (V1) section 6 (same table names and ids, so Phase 2 only adds tables/columns).
+
+| Table | Columns |
+|---|---|
+| `meta` | key, value (schema_version, created_at) |
+| `projects` | id (uuid), name, instructions, default_model (nullable), privacy_mode (`private`), created_at, updated_at |
+| `conversations` | id, project_id, title, created_at, updated_at |
+| `messages` | id, conversation_id, role (`system` / `user` / `assistant`), content, model, status (`complete` / `streaming` / `stopped` / `error`), error, created_at |
+| `settings` | key, value (default_model, …) |
+
+Rules:
+- **Migrations:** numbered, forward-only, run at startup in a transaction; `meta.schema_version` records the current one.
+- **Streaming writes:** create the assistant row as `streaming`, append chunks in memory, write the final text once (and periodically, e.g. every 2 s, so a crash loses little). On startup, any row still `streaming` becomes `stopped`.
+- **Deletes are real:** deleting a project deletes its conversations and messages (`ON DELETE CASCADE`).
+- **WAL mode** on; all DB work off the UI thread.
+
+---
+
+## 5. Backend ↔ view contract
+
+`src/locobrain.rep` (Qt Remote Objects). Structured data crosses as JSON text, like Forumer and DhunTwin.
+
+**Properties**
+| Property | Content |
+|---|---|
+| `gatewayStatus` | JSON: `{state: installed/no_provider/ready/missing, provider, error}` |
+| `models` | JSON list of available models |
+| `projects` | JSON list: id, name, updated_at |
+| `currentProjectId`, `currentConversationId` | ids |
+| `conversations` | JSON list for the current project |
+| `messages` | JSON list for the current conversation (paged) |
+| `generating` | bool |
+
+**Slots (view → backend)**
+| Slot | Does |
+|---|---|
+| `createProject(name)`, `renameProject(id, name)`, `deleteProject(id)` | Project CRUD |
+| `setProjectInstructions(id, text)`, `setProjectModel(id, model)` | Project settings |
+| `openProject(id)`, `newConversation()`, `openConversation(id)`, `renameConversation(id, title)`, `deleteConversation(id)` | Navigation and CRUD |
+| `sendMessage(text)`, `stopGeneration()`, `retryLast()` | Chat |
+| `setDefaultModel(model)`, `refreshGateway()` | Settings |
+| `loadOlderMessages()` | Paging |
+
+**Signals (backend → view)**
+| Signal | When |
+|---|---|
+| `chunkReceived(messageId, text)` | Each streamed piece |
+| `messageFinished(messageId, status)` | complete / stopped / error |
+| `notice(level, text)` | Errors and info for a toast |
+
+---
+
+## 6. UI
+
+### Approved design (2026-12-06)
+Design canvas: [LocoBrain app UI](https://claude.ai/artifact/Ybwkq5ZYk9DHdwy2cjgA6Z): Chat, Project home, First run setup, Settings. Build to match it.
+
+| Token | Value |
+|---|---|
+| Font | DM Sans (UI), JetBrains Mono (code, model names) |
+| Main surface | `#FFFFFF`; message area `#FAFAFA`; sidebar `#F6F6F6` |
+| Text | primary `#111111`, body `#2A2A2A`/`#3A3A3A`, secondary `#6B6B6B` |
+| Borders | cards `#ECECEC`, controls `#E4E4E4`, dividers `#EFEFEF` |
+| Accent | green `#0E8443` (user bubbles, status dot, checks); white text on it |
+| Primary button | black `#111111` pill, white text (New chat, Stop/Send, Check again) |
+| Secondary button | white pill, 1px `#E4E4E4` border |
+| Radii | cards 18px, bubbles 18px with one 4px corner, buttons/inputs pill (999px), nav items 10px |
+| Toast | `#1A1A1A` pill, green check, white text |
+| Danger | text `#B42318`, border `#F1C9C9` |
+
+Layout: sidebar (projects, chats nested under the open project, gateway status card, Settings) · main (title + meta row, messages, pill composer) · right details panel on Chat (project, instructions, model). Light theme first; dark theme comes from the Settings switch in milestone 1.6.
+
+### Screens
+| Screen | Contents |
+|---|---|
+| **First run / gateway setup** | Shown when AI Gateway is missing or has no provider: what it is, install it from the catalog, configure Ollama, pull a model, *Check again*. |
+| **Sidebar** | Projects list, **New project**, Settings at the bottom. |
+| **Project** | Conversation list for the project, **New chat**, project settings (name, instructions, model). |
+| **Chat** | Message list, composer (Enter to send, Shift+Enter newline), **Stop** while generating, model badge, retry on error. Empty state with a few starter prompts. |
+| **Settings** | AI Gateway status and provider, default model, data folder location, about/version. |
+
+Later phases add tabs to a project: **Memory**, **Sources**, **Connections**. Don't show them until they work.
+
+### Rules
+- **Markdown in answers, safely:** render a sanitised subset; never load remote images or HTML (same approach as Forumer's `markdown.js`).
+- **Code blocks** with a copy button.
+- **Streaming must stay smooth:** append text to the last message only; don't rebuild the list per chunk.
+- Keyboard: Ctrl/⌘+N new chat, Ctrl/⌘+K switch project, Esc stops generation.
+- Light and dark themes from the start.
+- Every error says what happened and what to do ("Ollama isn't running: start it and press Retry").
+
+---
+
+## 7. Repository layout
+
+Planned; create as each milestone needs it.
+
+```
+locobrain/
+├── flake.nix, flake.lock, metadata.json     Logos module build (logos-module-builder, pinned)
+├── CMakeLists.txt
+├── assets/icon.png
+├── README.md                    product design (V1)
+├── docs/
+│   └── DEVELOPMENT.md           this guide
+├── src/
+│   ├── locobrain.rep            backend ↔ view contract
+│   ├── locobrain_backend.{h,cpp}
+│   └── qml/
+│       ├── Main.qml
+│       ├── ChatStore.qml
+│       ├── GatewayClient.qml    the Model client (only code that talks to models)
+│       ├── screens/             Setup, Project, Chat, Settings
+│       ├── components/          Sidebar, MessageBubble, Composer, ModelPicker, …
+│       └── markdown.js
+├── lib/locobrain_core/          C++20, SQLite, nlohmann/json; no Qt
+│   ├── include/locobrain_core/  db, migrations, project_store, chat_store, prompt, gateway_types
+│   ├── src/
+│   └── tests/
+├── scripts/
+│   ├── test-core.sh             build and run locobrain_core tests
+│   └── dev-instance.sh          run with an isolated LOGOS_USER_DIR
+└── .github/workflows/ci.yml     core tests + module build (Linux, macOS)
+```
+
+---
+
+## 8. Phase 1 milestones
+
+Each milestone ends with something runnable. Don't start the next until the current one's checks pass.
+
+| # | Milestone | Done when |
+|---|---|---|
+| **1.0** ✅ | **Gateway spike** | Section 3 questions answered and written here; a chat call made from `logoscore` returns streamed text from a local Ollama model. |
+| **1.1** (written, building) | **Module skeleton** | `nix build` succeeds; `nix run` opens an empty LocoBrain view in Basecamp; logs show `[locobrain]` startup. |
+| **1.2** | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
+| **1.3** | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
+| **1.4** | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
+| **1.5** | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
+| **1.6** | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
+| **1.7** | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
+
+**Phase 1 is done** when someone who isn't us installs LocoBrain from the catalog, follows the setup screen, and has a saved multi-turn chat with a local model.
+
+---
+
+## 9. Later phases
+
+Ordered as in V1's roadmap; each gets its own section here when it starts.
+
+| Phase | Adds | Key questions to settle first |
+|---|---|---|
+| **2: Memory (v0 core)** | Notes and file import, chunking, embeddings, hybrid retrieval, memory extraction with review, citations in chat, memory browser, **encryption at rest** | Embeddings via gateway or Ollama direct; encryption key (passphrase / keychain / Keycard); default embedding model |
+| **3: Connect** | Privacy modes, tokens, access log, local MCP server (stdio + loopback), split `locobrain_core` into a core module if needed | Can a Basecamp module run in the background and open a socket? |
+| **4: Logos sync** | Encrypted backup/restore via Logos Storage; graph view | Snapshot format; restore UX |
+| **5: Share** | Device sync and peer sharing over Delivery; richer graph; optional remote private providers (Venice) | Conflict handling; what "enhanced mode" sends |
+
+---
+
+## 10. Engineering rules
+
+**Privacy (non-negotiable)**
+- No network access except to AI Gateway (and, later, Logos Storage/Delivery). No analytics, telemetry, crash reporting or update pings.
+- **Never log message content, project names or instructions.** Log ids, sizes, timings, states.
+- Data folder `0700`, files `0600`.
+- Nothing is sent to a remote provider unless the user chose one in AI Gateway; LocoBrain itself never picks a remote provider.
+
+**Code**
+- `locobrain_core` has no Qt and no UI dependency; anything testable lives there.
+- Only `GatewayClient.qml` talks to models.
+- DB and gateway calls never run on the UI thread.
+- JSON across module and view boundaries; `{"error": "..."}` for failures.
+- Logs prefixed `[locobrain]` on the host's stderr.
+
+**Workflow**
+- `master` is PR-only; work on `feat/<milestone>-<topic>` or `fix/<topic>` branches.
+- Small commits; check the diff before committing.
+- Every milestone PR updates this guide (status, decisions, answers).
+- Tag releases `vX.Y.Z`; release notes list user-visible changes.
+
+---
+
+## 11. Build, run, test
+
+Fill in exact commands as milestones land.
+
+```bash
+nix build -L                    # build the module
+nix run                         # run LocoBrain in a standalone Basecamp window
+./scripts/test-core.sh          # locobrain_core unit tests
+./scripts/dev-instance.sh       # isolated instance (own LOGOS_USER_DIR)
+nix build .#lgx-portable        # Basecamp package
+```
+
+Local model setup for development:
+```bash
+# install Ollama, then
+ollama pull <8B instruct model>        # chat (pick from Ollama's library)
+ollama pull nomic-embed-text           # embeddings (Phase 2)
+```
+Then install AI Gateway in Basecamp and point it at Ollama.
+
+Never run two instances on the same data folder.
+
+---
+
+## 12. Decisions log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-06 | Name: **LocoBrain** | — |
+| 2026-12-06 | Product first: private assistant with project memory; layer for other agents later | Useful on day one; doesn't depend on other apps adopting it |
+| 2026-12-06 | Models through **AI Gateway** first; Venice later as an optional provider | Basecamp-native, local by default, no account needed |
+| 2026-12-06 | **Ollama** as the local runtime behind the gateway for v0 | Chat + embeddings, local-only by default, easy install |
+| 2026-12-06 | Private by default; external agents opt-in per project (Phase 3) | Enforceable privacy promise |
+| 2026-12-06 | MCP will be local only (stdio default, loopback fallback); nothing hosted | No servers, no open ports |
+| 2026-12-06 | Phase 1 = chat + Basecamp UI; memory later | Ship something usable first |
+| 2026-12-06 | **C++20 for all backend code** (core library, Basecamp backend, gateway client, MCP helper); replaces V1's Rust proposal | Matches the Logos module toolchain; proven in Forumer and DhunTwin |
+| 2026-12-06 | Phase 1 ships as one `ui_qml` module with `locobrain_core` inside (Forumer pattern) | One package; core can become its own module later |
+| 2026-12-06 | **Model client in QML** (`GatewayClient.qml`, `logos.callModuleAsync`), C++ backend for everything else | AI Gateway's source isn't published, so no typed C++ wrapper; this is how AI Gateway's own view calls the core |
+| 2026-12-06 | Every LocoBrain request sends `minPrivacy: "local"` | The core never routes below the requested tier, so this enforces local-only |
+| 2026-12-06 | Embeddings (Phase 2) from Ollama directly | AI Gateway core 0.1.10 has no embedding method |
+| 2026-12-06 | **UI design approved**: light theme, black pill buttons, green accent, details panel (see section 6) | Matches the reference style Bristin chose |
+| 2026-12-06 | Phase 1 stores data unencrypted (0600 file), encryption arrives in Phase 2 | Key-management choice belongs with the memory work; schema and storage sit behind one interface so the switch is contained |
+
+---
+
+## 13. Open questions
+
+| Question | Needed by | Status |
+|---|---|---|
+| AI Gateway method names, streaming, model list, cancel, errors | 1.0 | Answered (section 3) |
+| Does AI Gateway expose embeddings? | Phase 2 | No (core 0.1.10); use Ollama directly |
+| Default chat model for typical laptops | 1.4 | Open |
+| Encryption key: passphrase, OS keychain or Keycard? | Phase 2 | Open |
+| Memory capture: automatic with review vs explicit save | Phase 2 | Leaning automatic with review |
+| Can a Basecamp module run in the background and open a socket/port? | Phase 3 | Open |
+| How do Basecamp modules identify callers? | Phase 3 | Open |
+| logos-module-builder version to pin (Basecamp 0.4.1) | 1.1 | 0.3.2, same as Forumer 0.3.0 (builds for Basecamp 0.4) |
+| Does the core verify `caller`, or can any module claim any name? | Phase 3 | Open |
