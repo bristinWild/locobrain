@@ -29,7 +29,36 @@ class Locobrain
     // went wrong. Never contains user content.
     PROP(QString status="Starting…" READONLY)
 
+    // Where LocoBrain keeps its database (Settings → Your data shows it).
+    // $LOGOS_USER_DIR/module_data/locobrain/locobrain.sqlite3, or the host's
+    // app-data folder when LOGOS_USER_DIR is not set.
+    PROP(QString dataPath="" READONLY)
+
     // First call the view makes once its replica is connected:
-    //   {"ok": true, "version": "0.1.0", "ready": true, "status": "Ready"}
+    //   {"ok": true, "version": "0.1.0", "ready": true, "status": "Ready",
+    //    "schema": 1, "dataPath": "…/locobrain.sqlite3"}
     SLOT(QString hello())
+
+    // ── Projects (1.3) ────────────────────────────────────────────────────────
+    // Every project, most recently active first. Updated after each change, so
+    // the view just binds to it (a PROP reaches late-joining replicas too):
+    //   [{"id", "name", "instructions", "defaultModel" (or null),
+    //     "privacyMode", "createdAt", "updatedAt" (ms), "chatCount"}, …]
+    PROP(QString projectsJson="[]" READONLY)
+
+    // Each returns {"ok": true, "project": {…}} or {"ok": false, "error": "…"}.
+    // Errors are written for the user ("Project name can't be empty").
+    SLOT(QString createProject(QString name))
+    SLOT(QString renameProject(QString id, QString name))
+    SLOT(QString setProjectInstructions(QString id, QString instructions))
+    // "" = use the default model (Settings).
+    SLOT(QString setProjectModel(QString id, QString model))
+
+    // Deletes the project with all its chats and messages: {"ok": true}.
+    SLOT(QString deleteProject(QString id))
+
+    // A project's chats, most recently active first:
+    //   {"ok": true, "conversations": [{"id", "title", "preview",
+    //    "createdAt", "updatedAt"}, …]}
+    SLOT(QString listConversations(QString projectId))
 }

@@ -32,6 +32,12 @@ public:
 
   // ── .rep SLOTs ─────────────────────────────────────────────────────────────
   QString hello() override;
+  QString createProject(QString name) override;
+  QString renameProject(QString id, QString name) override;
+  QString setProjectInstructions(QString id, QString instructions) override;
+  QString setProjectModel(QString id, QString model) override;
+  QString deleteProject(QString id) override;
+  QString listConversations(QString projectId) override;
 
 protected:
   // Fired once the plugin context is wired: opens and migrates the database.
@@ -41,6 +47,8 @@ private:
   // The folder LocoBrain keeps its data in (created if missing).
   static QString dataDir();
   void openStore();
+  // Republishes projectsJson from the store.
+  void refreshProjects();
 
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;

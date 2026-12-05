@@ -138,7 +138,7 @@ One SQLite file per Basecamp instance:
 $LOGOS_USER_DIR/module_data/locobrain/      (0700)
 └── locobrain.sqlite3                       (0600)
 ```
-Fall back to the system app-data folder when Basecamp sets no `LOGOS_USER_DIR`.
+When `LOGOS_USER_DIR` is not set, the host process's `AppDataLocation` + `module_data/locobrain` (Forumer's rule). A UI plugin gets no data folder from the host (`logos_ui_plugin_context.h`), so this must come from the environment. The view shows the resolved path (`dataPath`). Never hard-code Basecamp's folder: a `nix run` dev session would then share data with the installed Basecamp (happened once during 1.2).
 
 ### Phase 1 schema
 Forward-compatible with the README (V1) section 6 (same table names and ids, so Phase 2 only adds tables/columns).
@@ -253,9 +253,12 @@ locobrain/
 │       ├── Main.qml
 │       ├── ChatStore.qml
 │       ├── GatewayClient.qml    the Model client (only code that talks to models)
-│       ├── screens/             Setup, Project, Chat, Settings
-│       ├── components/          Sidebar, MessageBubble, Composer, ModelPicker, …
-│       └── markdown.js
+│       ├── Theme.qml            design tokens (§6)
+│       ├── Sidebar.qml, WelcomePage.qml, ProjectPage.qml, SettingsPage.qml
+│       ├── PillButton.qml, ModelPicker.qml, Toast.qml
+│       ├── TextPromptDialog.qml, ConfirmDialog.qml
+│       └── (1.4) ChatPage.qml, MessageBubble.qml, Composer.qml, markdown.js
+│   (flat folder: the builder's generated qmldir covers src/qml)
 ├── lib/locobrain_core/          C++20, SQLite, nlohmann/json; no Qt
 │   ├── include/locobrain_core/  db, migrations, project_store, chat_store, prompt, gateway_types
 │   ├── src/
@@ -276,8 +279,8 @@ Each milestone ends with something runnable. Don't start the next until the curr
 |---|---|---|
 | **1.0** ✅ | **Gateway spike** | Section 3 questions answered and written here; a chat call made from `logoscore` returns streamed text from a local Ollama model. |
 | **1.1** ✅ | **Module skeleton** | `nix build` succeeds; `nix run` opens an empty LocoBrain view in Basecamp; logs show `[locobrain]` startup. |
-| **1.2** (written, testing) | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
-| **1.3** | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
+| **1.2** ✅ | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
+| **1.3** (written, testing) | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
 | **1.4** | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
 | **1.5** | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
 | **1.6** | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
@@ -367,6 +370,8 @@ Never run two instances on the same data folder.
 | 2026-12-06 | **Model client in QML** (`GatewayClient.qml`, `logos.callModuleAsync`), C++ backend for everything else | AI Gateway's source isn't published, so no typed C++ wrapper; this is how AI Gateway's own view calls the core |
 | 2026-12-06 | Every LocoBrain request sends `minPrivacy: "local"` | The core never routes below the requested tier, so this enforces local-only |
 | 2026-12-06 | Embeddings (Phase 2) from Ollama directly | AI Gateway core 0.1.10 has no embedding method |
+| 2026-12-06 | UI built from QtQuick primitives (Rectangle/TextInput/TextEdit) plus Popup/ScrollBar from QtQuick.Controls, not styled Controls | Basecamp 0.4.1 limits apps to a set list of Qt modules and the native macOS style rejects customised backgrounds; AI Gateway's view uses the same set |
+| 2026-12-06 | QML checked with `qmllint` and rendered offscreen against a fake backend (PySide6) before every hand-off | Catches binding/scope bugs before a Nix build |
 | 2026-12-06 | **UI design approved**: light theme, black pill buttons, green accent, details panel (see section 6) | Matches the reference style Bristin chose |
 | 2026-12-06 | Phase 1 stores data unencrypted (0600 file), encryption arrives in Phase 2 | Key-management choice belongs with the memory work; schema and storage sit behind one interface so the switch is contained |
 
@@ -385,3 +390,4 @@ Never run two instances on the same data folder.
 | How do Basecamp modules identify callers? | Phase 3 | Open |
 | logos-module-builder version to pin (Basecamp 0.4.1) | 1.1 | 0.3.2, same as Forumer 0.3.0 (builds for Basecamp 0.4) |
 | Does the core verify `caller`, or can any module claim any name? | Phase 3 | Open |
+| `LogosUiPluginContext` (ui-host backend) is deprecated: move to `"backend": "module"` + `LogosModuleContext`, which gets a host-provided persistence path | Before 1.7 | Open: still works (Forumer uses it) |

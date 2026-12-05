@@ -1,0 +1,119 @@
+// Settings (approved design): AI Gateway, your data, version.
+// The default model and the theme switch arrive with chat (1.4) and polish (1.6).
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: page
+    property var store
+    property var theme
+    color: theme.surface
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+        Text {
+            Layout.leftMargin: 28; Layout.topMargin: 20; Layout.bottomMargin: 14
+            text: "Settings"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 26; font.weight: Font.DemiBold
+            Accessible.role: Accessible.Heading
+        }
+        Rectangle { Layout.fillWidth: true; height: 1; color: page.theme.divider }
+        Rectangle {
+            Layout.fillWidth: true; Layout.fillHeight: true
+            color: page.theme.surfaceMuted
+            Flickable {
+                id: flick
+                anchors.fill: parent
+                contentHeight: col.implicitHeight + 40
+                clip: true
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ColumnLayout {
+                    id: col
+                    x: 28; y: 20
+                    width: Math.min(760, flick.width - 56)
+                    spacing: 12
+
+                    // AI Gateway
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: gwCol.implicitHeight + 36
+                        radius: page.theme.radiusCard; color: page.theme.surface; border.color: page.theme.border
+                        ColumnLayout {
+                            id: gwCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 18
+                            spacing: 14
+                            RowLayout {
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 2
+                                    Text { text: "AI Gateway"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                    Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Where LocoBrain sends chat requests. Providers are managed in AI Gateway. LocoBrain only uses local models."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+                                }
+                                PillButton { theme: page.theme; small: true; text: "Check again"; onClicked: page.store.checkGateway() }
+                            }
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: 3; columnSpacing: 10
+                                Repeater {
+                                    model: [
+                                        { label: "Status", value: page.store.gateway === "found" ? "Ready" : page.store.gateway === "missing" ? "Not found" : "Checking…", dot: true },
+                                        { label: "Provider", value: page.store.models.length ? (page.store.models[0].connectorName || "Local") + " · local" : "None", dot: false },
+                                        { label: "Local models", value: String(page.store.models.length), dot: false }
+                                    ]
+                                    delegate: Rectangle {
+                                        id: tile
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        implicitHeight: 62
+                                        radius: 14; color: page.theme.surfaceMuted; border.color: page.theme.divider
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 12; spacing: 2
+                                            Text { text: tile.modelData.label; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                                            Row {
+                                                spacing: 6
+                                                Rectangle { visible: tile.modelData.dot; width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter
+                                                            color: page.store.gateway === "found" ? page.theme.accent : page.theme.warn }
+                                                Text { text: tile.modelData.value; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 14; font.weight: Font.Medium }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Your data
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: dataCol.implicitHeight + 36
+                        radius: page.theme.radiusCard; color: page.theme.surface; border.color: page.theme.border
+                        ColumnLayout {
+                            id: dataCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 18
+                            spacing: 10
+                            Text { text: "Your data"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
+                            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Projects and chats are saved on this device only. LocoBrain sends nothing to the internet."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 40; radius: 20
+                                color: page.theme.surfaceMuted; border.color: page.theme.divider
+                                TextInput {
+                                    anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 16
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    readOnly: true; selectByMouse: true; clip: true
+                                    text: page.store.dataPath || "…"
+                                    color: page.theme.textBody; font.family: page.theme.mono; font.pixelSize: 12
+                                    Accessible.name: "Data location"
+                                }
+                            }
+                            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Encryption at rest and backup to Logos Storage arrive in a later version."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                        }
+                    }
+
+                    Text { text: "LocoBrain " + (page.store.appVersion || "") + " · Phase 1"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                }
+            }
+        }
+    }
+}
