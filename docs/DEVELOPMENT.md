@@ -275,7 +275,7 @@ Each milestone ends with something runnable. Don't start the next until the curr
 | # | Milestone | Done when |
 |---|---|---|
 | **1.0** ✅ | **Gateway spike** | Section 3 questions answered and written here; a chat call made from `logoscore` returns streamed text from a local Ollama model. |
-| **1.1** (written, building) | **Module skeleton** | `nix build` succeeds; `nix run` opens an empty LocoBrain view in Basecamp; logs show `[locobrain]` startup. |
+| **1.1** ✅ | **Module skeleton** | `nix build` succeeds; `nix run` opens an empty LocoBrain view in Basecamp; logs show `[locobrain]` startup. |
 | **1.2** | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
 | **1.3** | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
 | **1.4** | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
