@@ -276,7 +276,7 @@ Each milestone ends with something runnable. Don't start the next until the curr
 |---|---|---|
 | **1.0** ✅ | **Gateway spike** | Section 3 questions answered and written here; a chat call made from `logoscore` returns streamed text from a local Ollama model. |
 | **1.1** ✅ | **Module skeleton** | `nix build` succeeds; `nix run` opens an empty LocoBrain view in Basecamp; logs show `[locobrain]` startup. |
-| **1.2** | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
+| **1.2** (written, testing) | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
 | **1.3** | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
 | **1.4** | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
 | **1.5** | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
@@ -345,6 +345,8 @@ Then install AI Gateway in Basecamp and point it at Ollama.
 
 Never run two instances on the same data folder.
 
+**`nix run` is not your Basecamp.** It starts a standalone Logos host with its own session folder (`~/Library/Application Support/Logos/LogosStandalone` on macOS) and only LocoBrain loaded, so **AI Gateway isn't there**: the gateway row shows "Not found", which is correct. Use `nix run` for UI and storage work; to test chat, install the built package into Basecamp itself (`nix build .#lgx-portable`, then install the `.lgx`), where AI Gateway is installed. Its data then lives under `…/Logos/LogosBasecamp/module_data/locobrain/`.
+
 ---
 
 ## 12. Decisions log
@@ -360,6 +362,8 @@ Never run two instances on the same data folder.
 | 2026-12-06 | Phase 1 = chat + Basecamp UI; memory later | Ship something usable first |
 | 2026-12-06 | **C++20 for all backend code** (core library, Basecamp backend, gateway client, MCP helper); replaces V1's Rust proposal | Matches the Logos module toolchain; proven in Forumer and DhunTwin |
 | 2026-12-06 | Phase 1 ships as one `ui_qml` module with `locobrain_core` inside (Forumer pattern) | One package; core can become its own module later |
+| 2026-12-06 | Prompt history keeps complete and stopped answers, drops failed ones and empty placeholders, and never starts with an answer whose question was cut; budget ≈ 4 bytes/token, 3000 tokens by default | Small local models have short contexts; a stopped answer is what the user saw |
+| 2026-12-06 | Retry deletes the failed or stopped answer and asks again | Keeps one answer per question in the history |
 | 2026-12-06 | **Model client in QML** (`GatewayClient.qml`, `logos.callModuleAsync`), C++ backend for everything else | AI Gateway's source isn't published, so no typed C++ wrapper; this is how AI Gateway's own view calls the core |
 | 2026-12-06 | Every LocoBrain request sends `minPrivacy: "local"` | The core never routes below the requested tier, so this enforces local-only |
 | 2026-12-06 | Embeddings (Phase 2) from Ollama directly | AI Gateway core 0.1.10 has no embedding method |

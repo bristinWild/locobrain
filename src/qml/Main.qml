@@ -48,10 +48,14 @@ Item {
     // Any answer from ai_gateway_core.about() means the core is installed and running.
     function checkGateway() {
         root.gateway = "checking"
+        // Only a real JSON answer counts: an empty reply, an error string or
+        // {"ok": false, ...} means the core isn't there (e.g. under `nix run`,
+        // where AI Gateway isn't installed).
         var done = function (r) {
             var v = root.parse(r)
-            root.gateway = (r !== undefined && r !== null && String(r).length > 0) ? "found" : "missing"
-            root.gatewayVersion = v && v.version ? String(v.version) : ""
+            var ok = v !== null && !(v.ok === false || v.error)
+            root.gateway = ok ? "found" : "missing"
+            root.gatewayVersion = ok && v.version ? String(v.version) : ""
         }
         if (typeof logos.callModuleAsync === "function") {
             try { logos.callModuleAsync("ai_gateway_core", "about", [], done, 5000) } catch (e) { done("") }
