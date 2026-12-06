@@ -246,7 +246,21 @@ QtObject {
                  error: m.error ? String(m.error) : "", createdAt: Number(m.createdAt || 0),
                  // 2.1: the memory passages the answer was given (JSON text:
                  // ListModel roles can't hold arrays of objects).
-                 citations: JSON.stringify(Array.isArray(m.citations) ? m.citations : []) }
+                 citations: JSON.stringify(Array.isArray(m.citations) ? m.citations : []),
+                 // 2.2: "searching" while the question is matched against memory
+                 phase: "" }
+    }
+    // The answer as the backend last announced it: startTurn's reply can
+    // arrive after streamJson already said "searching" (or more), and that
+    // update found no message to apply to.
+    function withStream(f) {
+        if (f.messageId === String(stream.messageId || "") && f.role === "assistant") {
+            f.content = String(stream.content || f.content || "")
+            f.status = String(stream.status || f.status)
+            f.phase = String(stream.stage || "")
+            if (Array.isArray(stream.citations) && stream.citations.length) f.citations = JSON.stringify(stream.citations)
+        }
+        return f
     }
     function indexOfMessage(id) {
         for (let i = 0; i < messages.count; i++) if (messages.get(i).messageId === id) return i
@@ -284,7 +298,11 @@ QtObject {
             for (let i = 0; i < list.length; i++) {
                 const f = store.messageFields(list[i])
                 // The answer being written is newer here than in the database.
-                if (f.messageId === store.streamingMessageId) f.content = String(store.stream.content || "")
+                if (f.messageId === store.streamingMessageId) {
+                    f.content = String(store.stream.content || "")
+                    f.phase = String(store.stream.stage || "")
+                    if (Array.isArray(store.stream.citations) && store.stream.citations.length) f.citations = JSON.stringify(store.stream.citations)
+                }
                 store.messages.append(f)
             }
             store.page = "chat"
@@ -336,7 +354,7 @@ QtObject {
             if (store.conversation && store.conversation.id === c.id) {
                 store.conversation = v.conversation
                 store.messages.append(store.messageFields(v.userMessage))
-                store.messages.append(store.messageFields(v.assistantMessage))
+                store.messages.append(store.withStream(store.messageFields(v.assistantMessage)))
             }
             store.refreshConversations()
             if (done) done(true)
@@ -348,7 +366,7 @@ QtObject {
         if (!ready || answering || chatBlocker) return
         call(backend.retryTurn(messageId, chatModel), function (v) {
             var i = store.indexOfMessage(messageId)
-            if (i >= 0) store.messages.set(i, store.messageFields(v.assistantMessage))
+            if (i >= 0) store.messages.set(i, store.withStream(store.messageFields(v.assistantMessage)))
         })
     }
 
@@ -359,8 +377,11 @@ QtObject {
     onStreamChanged: {
         var st = stream
         if (!st.messageId) return
-        setMessage(String(st.messageId), { content: String(st.content || ""), status: String(st.status || "streaming"),
-                                           error: String(st.error || ""), model: String(st.model || "") })
+        var fields = { content: String(st.content || ""), status: String(st.status || "streaming"),
+                       error: String(st.error || ""), model: String(st.model || ""), phase: String(st.stage || "") }
+        // 2.2: the memory passages arrive with the answer, not with startTurn.
+        if (Array.isArray(st.citations) && st.citations.length) fields.citations = JSON.stringify(st.citations)
+        setMessage(String(st.messageId), fields)
         if (st.status !== "streaming") refreshConversations()
     }
 
@@ -462,4 +483,20 @@ QtObject {
         var pid = selectedProjectId
         call(backend.searchMemory(pid, text), function (v) { done(v.results || []) }, function () { done([]) })
     }
+
+    // ── Meaning search (2.2) ─────────────────────────────────────────────────
+    // {state: checking | offline | noModel | indexing | ready | error, model,
+    //  done, total, address, error} (backend.embedJson)
+    readonly property var embed: parse(backend ? backend.embedJson : "") || ({ state: "checking" })
+    readonly property string meaningState: String(embed.state || "checking")
+    readonly property bool meaningOn: meaningState === "ready" || meaningState === "indexing"
+    readonly property string meaningModel: String(embed.model || "").replace(/:latest$/, "")
+    function count(n) { return String(n || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ",") }
+    readonly property string meaningLine: meaningState === "ready" ? "Meaning search on · " + meaningModel
+        : meaningState === "indexing" ? "Preparing meaning search: " + count(embed.done) + " of " + count(embed.total) + " passages"
+        : meaningState === "offline" ? "Keyword search · meaning search needs Ollama running"
+        : meaningState === "noModel" ? "Keyword search · add an embedding model for meaning search"
+        : meaningState === "error" ? "Keyword search · meaning search paused"
+        : "Checking for meaning search…"
+    function checkEmbeddings() { if (ready) quiet(backend.checkEmbeddings()) }
 }

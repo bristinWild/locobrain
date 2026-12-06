@@ -21,6 +21,7 @@ Item {
     required property string model
     required property double createdAt
     required property string citations      // JSON: the memory passages it was given (2.1)
+    required property string phase          // "searching": matching the question against memory (2.2)
     property bool canRetry: false           // the chat's last answer, nothing else running
     property string errorText: error        // `error` in words that say what to do
     signal copyRequested(string text)
@@ -126,7 +127,7 @@ Item {
                     Text {
                         id: thinking
                         visible: msg.streaming && msg.content.length === 0
-                        text: "Thinking…"
+                        text: msg.phase === "searching" ? "Searching memory…" : "Thinking…"
                         color: msg.theme.textSecondary; font.family: msg.theme.font; font.pixelSize: 14
                         SequentialAnimation on opacity {
                             running: thinking.visible; loops: Animation.Infinite

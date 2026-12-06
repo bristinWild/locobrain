@@ -118,6 +118,57 @@ std::vector<SearchHit> search(Store& store, const std::string& project_id, std::
 std::vector<SearchHit> pick_passages(const std::vector<SearchHit>& hits, size_t budget_tokens = 1500,
                                      size_t max_items = 6, size_t max_per_source = 2);
 
+// ── Meaning search (2.2) ─────────────────────────────────────────────────────
+// Passages also get an embedding (a vector from a local embedding model, see
+// ollama.h), stored normalised as float32 in chunks.embedding with the model
+// that made it. A question's vector finds passages close in meaning, which
+// are fused with the keyword results.
+
+struct QueryVector {
+  std::string model;           // must match chunks.embedding_model
+  std::vector<float> values;   // the question's embedding
+  float floor = 0.45f;         // minimum cosine similarity to count
+};
+
+struct PendingPassage {
+  int64_t id = 0;
+  std::string heading;
+  std::string text;
+};
+
+// Passages (any project) with no embedding from `model` yet, oldest first.
+std::vector<PendingPassage> passages_to_embed(Store& store, const std::string& model, size_t limit);
+
+// Stores a passage's embedding (normalised here). Ignored if the passage was
+// deleted meanwhile.
+void store_embedding(Store& store, int64_t passage_id, const std::string& model, std::vector<float> values);
+
+struct EmbeddingProgress {
+  int64_t done = 0;   // passages embedded with the model
+  int64_t total = 0;  // all passages
+};
+EmbeddingProgress embedding_progress(Store& store, const std::string& model);
+
+// Whether a project has passages embedded with `model`.
+bool has_embeddings(Store& store, const std::string& project_id, const std::string& model);
+
+// The project's passages closest in meaning to the question, best first,
+// above the vector's floor. `score` is minus the similarity.
+std::vector<SearchHit> vector_search(Store& store, const std::string& project_id, const QueryVector& query,
+                                     size_t limit = 40);
+
+// Reciprocal rank fusion of the keyword and meaning results (k = 60): a
+// passage ranked high in either, or found by both, comes first.
+std::vector<SearchHit> fuse(const std::vector<SearchHit>& keyword, const std::vector<SearchHit>& meaning,
+                            size_t limit = 40);
+
+// Keyword search, plus meaning search when `query` is given; best first.
+std::vector<SearchHit> search_hybrid(Store& store, const std::string& project_id, std::string_view question,
+                                     const QueryVector* query, size_t limit = 40);
+
+// Whether a question is worth a meaning search (not "hi" or "thanks").
+bool worth_meaning_search(std::string_view question);
+
 // "src/gateway.cpp (lines 12–40)", "Meeting notes › Decisions": how a
 // passage is named in the prompt and in the answer's sources.
 std::string passage_label(const SearchHit& hit);

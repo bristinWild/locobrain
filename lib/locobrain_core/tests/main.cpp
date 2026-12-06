@@ -25,6 +25,7 @@ int main() {
   run("turns", test_turns);
   run("memory", test_memory);
   run("importer", test_importer);
+  run("meaning", test_meaning);
   if (lbtest::failures) {
     std::fprintf(stderr, "%d of %d checks failed\n", lbtest::failures, lbtest::checks);
     return 1;

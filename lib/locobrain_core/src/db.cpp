@@ -124,6 +124,16 @@ int64_t Stmt::integer(int column) const { return sqlite3_column_int64(stmt_, col
 
 double Stmt::real(int column) const { return sqlite3_column_double(stmt_, column); }
 
+Stmt& Stmt::bind_blob(int index, const void* data, size_t bytes) {
+  if (sqlite3_bind_blob64(stmt_, index, data, static_cast<sqlite3_uint64>(bytes), SQLITE_TRANSIENT) != SQLITE_OK)
+    fail(db_, "bind blob");
+  return *this;
+}
+
+const void* Stmt::blob(int column) const { return sqlite3_column_blob(stmt_, column); }
+
+size_t Stmt::blob_size(int column) const { return static_cast<size_t>(sqlite3_column_bytes(stmt_, column)); }
+
 bool Stmt::is_null(int column) const { return sqlite3_column_type(stmt_, column) == SQLITE_NULL; }
 
 Transaction::Transaction(Db& db) : db_(db) { db_.exec("BEGIN IMMEDIATE;"); }

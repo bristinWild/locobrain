@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
-// Settings (approved design): AI Gateway, your data, version.
-// The default model and the theme switch arrive with chat (1.4) and polish (1.6).
+// Settings (approved design): AI Gateway, meaning search (2.2), appearance,
+// your data, version.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -9,6 +9,7 @@ Rectangle {
     id: page
     property var store
     property var theme
+    signal copyRequested(string text)
     color: theme.surface
 
     ColumnLayout {
@@ -115,6 +116,103 @@ Rectangle {
                                     defaultLabel: "AI Gateway's choice"
                                     onChosen: function (modelId) { page.store.chooseDefaultModel(modelId) }
                                 }
+                            }
+                        }
+                    }
+
+                    // Meaning search (2.2)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: msCol.implicitHeight + 36
+                        radius: page.theme.radiusCard; color: page.theme.surface; border.color: page.theme.border
+                        ColumnLayout {
+                            id: msCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 18
+                            spacing: 14
+                            RowLayout {
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 2
+                                    Text { text: "Meaning search"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                    Text {
+                                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                                        text: "Finds passages by what they mean, not only by their words. Uses an embedding model in Ollama on this computer: LocoBrain asks it directly (AI Gateway has no embeddings yet), and passages never leave this device."
+                                        color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13
+                                    }
+                                }
+                                PillButton { theme: page.theme; small: true; text: "Check again"; onClicked: page.store.checkEmbeddings() }
+                            }
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: 3; columnSpacing: 10
+                                Repeater {
+                                    model: [
+                                        { label: "Status", dot: true,
+                                          value: ({ ready: "On", indexing: "Preparing…", offline: "Ollama not reachable", noModel: "No embedding model",
+                                                    error: "Paused", checking: "Checking…" })[page.store.meaningState] || "Checking…" },
+                                        { label: "Model", dot: false, value: page.store.meaningModel || "None" },
+                                        { label: "Passages ready", dot: false,
+                                          value: page.store.embed.total ? page.store.count(page.store.embed.done) + " of " + page.store.count(page.store.embed.total) : "—" }
+                                    ]
+                                    delegate: Rectangle {
+                                        id: mtile
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        implicitHeight: 62
+                                        radius: 14; color: page.theme.surfaceMuted; border.color: page.theme.divider
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 12; spacing: 2
+                                            Text { text: mtile.modelData.label; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                                            Row {
+                                                spacing: 6
+                                                Rectangle { visible: mtile.modelData.dot; width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter
+                                                            color: page.store.meaningOn ? page.theme.accent : page.theme.warn }
+                                                Text { text: mtile.modelData.value; textFormat: Text.PlainText; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 14; font.weight: Font.Medium }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // What to do when it's off.
+                            Text {
+                                Layout.fillWidth: true
+                                visible: page.store.meaningState === "noModel" || page.store.meaningState === "offline"
+                                wrapMode: Text.Wrap
+                                text: page.store.meaningState === "offline"
+                                      ? "LocoBrain looks for Ollama at " + (page.store.embed.address || "127.0.0.1:11434") + ". Start Ollama, then press Check again. Until then, search uses keywords."
+                                      : "Install an embedding model in a terminal (about 270 MB), then press Check again. Until then, search uses keywords."
+                                color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: page.store.meaningState === "noModel"
+                                spacing: 8
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 40; radius: 20
+                                    color: page.theme.codeBg; border.color: page.theme.divider
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter; x: 16
+                                        text: "ollama pull nomic-embed-text"
+                                        color: page.theme.textBody; font.family: page.theme.mono; font.pixelSize: 12
+                                    }
+                                }
+                                PillButton { theme: page.theme; small: true; text: "Copy"; onClicked: page.copyRequested("ollama pull nomic-embed-text") }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: page.store.meaningState === "indexing"
+                                wrapMode: Text.Wrap
+                                text: "New passages are prepared in the background. Chats already use the ones that are ready."
+                                color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: (page.store.meaningState === "error" || page.store.meaningState === "offline") && !!page.store.embed.error
+                                wrapMode: Text.WrapAnywhere
+                                text: "Ollama: " + page.store.embed.error
+                                textFormat: Text.PlainText
+                                color: page.theme.textSecondary; font.family: page.theme.mono; font.pixelSize: 11
                             }
                         }
                     }

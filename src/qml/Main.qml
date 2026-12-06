@@ -94,6 +94,7 @@ Item {
                 anchors.fill: parent
                 visible: appStore.page === "settings"
                 store: appStore; theme: appTheme
+                onCopyRequested: function (text) { root.copyText(text) }
             }
 
             Toast {

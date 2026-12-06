@@ -17,6 +17,7 @@ add_library(locobrain_core STATIC
     src/turns.cpp
     src/memory.cpp
     src/importer.cpp
+    src/ollama.cpp
 )
 target_include_directories(locobrain_core PUBLIC include)
 target_compile_features(locobrain_core PUBLIC cxx_std_20)
@@ -39,6 +40,7 @@ if(LOCOBRAIN_CORE_TESTS)
         tests/test_turns.cpp
         tests/test_memory.cpp
         tests/test_importer.cpp
+        tests/test_meaning.cpp
     )
     target_link_libraries(locobrain_core_tests PRIVATE locobrain_core)
     add_test(NAME locobrain_core_tests COMMAND locobrain_core_tests)

@@ -60,8 +60,17 @@ void test_split() {
   auto sections = split_text(md, true, 1200, 2400);
   CHECK(sections.size() >= 2);
   CHECK_EQ(sections.front().heading, std::string("Forumer"));
-  CHECK_EQ(sections.back().heading, std::string("Sync"));
+  CHECK_EQ(sections.back().heading, std::string("Forumer › Sync"));  // the chain of headings (2.2)
   CHECK(contains(sections.back().text, "# not a heading"));
+
+  // Headings nest by level; a new H2 replaces the previous H2.
+  const std::string filler(220, 'x');
+  auto chain = split_text("# Doc\n" + filler + "\n## A\n" + filler + "\n### A1\ntext a1 " + filler + "\n## B\ntext b", true, 1, 2400);
+  CHECK(chain.size() >= 2);
+  CHECK_EQ(chain.back().heading, std::string("Doc › B"));
+  bool saw_a1 = false;
+  for (const auto& p : chain) saw_a1 = saw_a1 || p.heading == "Doc › A › A1";
+  CHECK(saw_a1);
 
   CHECK(is_markdown_name("README.md"));
   CHECK(is_markdown_name("docs/Guide.MARKDOWN"));

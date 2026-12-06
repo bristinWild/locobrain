@@ -67,6 +67,31 @@ Rectangle {
                     text: "What LocoBrain knows about this project. Every chat here searches it, on this device."
                     color: card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 12
                 }
+                // Meaning search (2.2): on, preparing, or keywords only (why: Settings).
+                Row {
+                    Layout.topMargin: 2
+                    spacing: 6
+                    Rectangle {
+                        width: 7; height: 7; radius: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: card.store.meaningState === "ready" ? card.theme.accent
+                             : card.store.meaningState === "indexing" || card.store.meaningState === "checking" ? card.theme.textSecondary
+                             : card.theme.warn
+                    }
+                    Text {
+                        text: card.store.meaningLine
+                        color: card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 12
+                    }
+                    Text {
+                        visible: !card.store.meaningOn && card.store.meaningState !== "checking"
+                        text: "How to turn on"
+                        color: card.theme.accent; font.family: card.theme.font; font.pixelSize: 12
+                        Accessible.role: Accessible.Link
+                        Accessible.name: "How to turn on meaning search"
+                        Accessible.onPressAction: card.store.page = "settings"
+                        MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor; onClicked: card.store.page = "settings" }
+                    }
+                }
             }
             PillButton { theme: card.theme; small: true; icon: "plus"; text: "Note"; onClicked: card.addNoteRequested() }
             PillButton { theme: card.theme; small: true; kind: "primary"; text: "Import folder"; enabled: !card.store.importing; onClicked: card.importRequested() }

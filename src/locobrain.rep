@@ -177,4 +177,19 @@ class Locobrain
     //   {"ok": true, "results": [{"label", "title", "kind", "path", "heading",
     //    "lineStart", "lineEnd", "text", "sourceId", "rootId"}]}
     SLOT(QString searchMemory(QString projectId, QString query))
+
+    // ── Meaning search (2.2) ──────────────────────────────────────────────────
+    // Passages also get embeddings from an embedding model in Ollama on this
+    // computer (nomic-embed-text preferred), made in the background; each
+    // question is then searched by meaning as well as by keywords. Without an
+    // embedding model, search is keywords only.
+    //   {"state": "checking" | "offline" | "noModel" | "indexing" | "ready" |
+    //             "error",
+    //    "model" (e.g. "nomic-embed-text:latest", "" if none),
+    //    "done", "total" (passages embedded / all), "address" (where
+    //    LocoBrain looks for Ollama), "error"}
+    PROP(QString embedJson="" READONLY)
+
+    // Looks for Ollama and an embedding model now (after `ollama pull`).
+    SLOT(QString checkEmbeddings())
 }

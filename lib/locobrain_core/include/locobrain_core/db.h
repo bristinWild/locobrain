@@ -57,6 +57,7 @@ class Stmt {
   Stmt& bind(int index, int64_t value);
   Stmt& bind_optional(int index, const std::optional<std::string>& text);  // nullopt -> NULL
   Stmt& bind_null(int index);
+  Stmt& bind_blob(int index, const void* data, size_t bytes);
 
   // true while a row is available; false when done.
   bool step();
@@ -68,6 +69,9 @@ class Stmt {
   int64_t integer(int column) const;
   double real(int column) const;
   bool is_null(int column) const;
+  // A BLOB column: its bytes (valid until the next step) and size.
+  const void* blob(int column) const;
+  size_t blob_size(int column) const;
 
  private:
   sqlite3* db_ = nullptr;

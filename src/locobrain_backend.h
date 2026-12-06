@@ -1,13 +1,18 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
 #include <thread>
 
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 
+#include "locobrain_core/turns.h"
 #include "logos_module_context.h"
 #include "rep_locobrain_source.h"
 
@@ -67,10 +72,13 @@ public:
   QString cancelImport() override;
   QString browseFolder(QString path) override;
   QString searchMemory(QString projectId, QString query) override;
+  QString checkEmbeddings() override;
 
   // Tests only: wait for a running import to end (then its result is queued
   // to this thread: process events to see it in importJson).
   void waitForImport();
+  // Tests only: the embedding model in use ("" = none yet).
+  std::string embeddingModel();
 
   // Tests only: run without the Logos host, on a fake AI Gateway, in `dir`.
   void startForTests(GatewayTransport* transport, const QString& dir);
@@ -102,6 +110,26 @@ private:
   void stopImport();
   bool importBusyFor(const QString& projectId, const QString& sourceId) const;
 
+  // Meaning search (2.2): a background thread embeds passages through Ollama
+  // (its own Store); questions are embedded on this thread just before a turn.
+  void startEmbedder();
+  void stopEmbedder();
+  void wakeEmbedder();
+  void embedLoop(const std::string& dbPath);
+  void publishEmbed(const QJsonObject& o);
+  std::optional<locobrain_core::QueryVector> queryVector(const std::string& projectId, const std::string& text,
+                                                         int timeoutMs);
+
+  // A turn (2.2): stored at once, then, if the project has meaning search,
+  // its question is embedded on queryThread_ (the "searching" phase) before
+  // the prompt is built and the answer started on this thread.
+  bool answerBusy() const;
+  void launchTurn(locobrain_core::Turn t, const QString& model, const std::string& queryText, bool retry);
+  void finishTurn(locobrain_core::Turn t, const QString& model,
+                  const std::optional<locobrain_core::QueryVector>& query, bool retry);
+  // Ends the searching phase early (Stop, chat deleted, closing).
+  void cancelSearch();
+
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;
   std::unique_ptr<GatewayTransport> transport_;   // the real one (owned) when hosted
@@ -110,11 +138,26 @@ private:
   QString streamMessageId_;
   QString streamConversationId_;
   QString streamModel_;
+  QString streamStage_;            // "searching" while the question is embedded
+  QJsonArray streamCitations_;     // the answer's memory passages
   qint64 lastSaveAt_ = 0;
+  // The turn waiting for its question's embedding
+  std::optional<locobrain_core::Turn> pendingTurn_;
+  QString pendingModel_;
+  bool pendingRetry_ = false;
+  std::thread queryThread_;
+  std::atomic<bool> queryCancel_{false};
   // The import (one at a time)
   std::thread importThread_;
   std::atomic<bool> importCancel_{false};
   std::atomic<bool> importRunning_{false};
   QString importProjectId_;
   QString importSourceId_;
+  // The embedder
+  std::thread embedThread_;
+  std::mutex embedMx_;
+  std::condition_variable embedCv_;
+  bool embedWake_ = false;
+  std::atomic<bool> embedStop_{false};
+  std::string embedModel_;        // guarded by embedMx_
 };

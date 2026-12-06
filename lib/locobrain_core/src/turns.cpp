@@ -1,5 +1,7 @@
 #include "locobrain_core/turns.h"
 
+#include <algorithm>
+
 #include "locobrain_core/memory.h"
 #include "locobrain_core/text.h"
 
@@ -20,13 +22,13 @@ PromptOptions options_for(Store& store, const Conversation& conv, size_t budget)
 // Memory for a question: its own words first; if that finds little, the
 // question before it too (follow-ups like "and why?").
 std::vector<SearchHit> recall(Store& store, const std::string& project_id, const std::string& question,
-                              const std::vector<Message>& history) {
+                              const std::vector<Message>& history, const QueryVector* query) {
   if (passage_count(store, project_id) == 0) return {};
-  auto hits = search(store, project_id, question);
+  auto hits = search_hybrid(store, project_id, question, query);
   if (hits.size() < 2) {
     for (auto it = history.rbegin(); it != history.rend(); ++it) {
       if (it->role != "user") continue;
-      hits = search(store, project_id, it->content + "\n" + question);
+      hits = search_hybrid(store, project_id, it->content + "\n" + question, query);
       break;
     }
   }
@@ -69,60 +71,84 @@ std::optional<std::string> model_or_null(const std::string& model) {
 
 }  // namespace
 
-Turn start_turn(Store& store, const std::string& conversation_id, const std::string& text,
-                const std::string& model, size_t history_budget_tokens) {
+Turn begin_turn(Store& store, const std::string& conversation_id, const std::string& text, const std::string& model) {
   const auto conv = store.get_conversation(conversation_id);
   if (!conv) throw StoreError("chat not found");
   if (trim(text).empty()) throw StoreError("Message can't be empty");
-
-  const auto history = store.list_messages(conversation_id, kHistoryLimit);
-  for (const auto& m : history)
+  for (const auto& m : store.list_messages(conversation_id, kHistoryLimit))
     if (m.status == "streaming") throw StoreError("Wait for the current answer to finish");
-
   Turn t;
-  auto options = options_for(store, *conv, history_budget_tokens);
-  const auto picked = recall(store, conv->project_id, text, history);
-  add_memory(options, picked);
-  t.prompt = assemble_prompt(options, history, text);
-  t.passages = picked.size();
   t.user = store.add_message(conversation_id, "user", text);
   t.assistant = store.add_message(conversation_id, "assistant", "", "streaming", model_or_null(model));
-  if (!picked.empty()) {
-    t.assistant.citations = citations_json(picked);
-    store.set_message_citations(t.assistant.id, t.assistant.citations);
-  }
   return t;
 }
 
-Turn retry_turn(Store& store, const std::string& assistant_message_id, const std::string& model,
-                size_t history_budget_tokens) {
+Turn begin_retry(Store& store, const std::string& assistant_message_id, const std::string& model) {
   const auto answer = store.get_message(assistant_message_id);
   if (!answer || answer->role != "assistant") throw StoreError("answer not found");
   if (answer->status == "streaming") throw StoreError("Wait for the current answer to finish");
   const auto conv = store.get_conversation(answer->conversation_id);
   if (!conv) throw StoreError("chat not found");
-
   auto history = store.list_messages(conv->id, kHistoryLimit);
   if (history.empty() || history.back().id != answer->id) throw StoreError("Only the last answer can be retried");
-  history.pop_back();  // the answer being replaced
+  history.pop_back();
   if (history.empty() || history.back().role != "user") throw StoreError("There is no question to retry");
-  const Message question = history.back();
-  history.pop_back();  // the question is sent as the new message
-
   Turn t;
-  auto options = options_for(store, *conv, history_budget_tokens);
-  const auto picked = recall(store, conv->project_id, question.content, history);
-  add_memory(options, picked);
-  t.prompt = assemble_prompt(options, history, question.content);
-  t.passages = picked.size();
+  t.user = history.back();
   store.delete_message(answer->id);
-  t.user = question;
   t.assistant = store.add_message(conv->id, "assistant", "", "streaming", model_or_null(model));
-  if (!picked.empty()) {
-    t.assistant.citations = citations_json(picked);
-    store.set_message_citations(t.assistant.id, t.assistant.citations);
-  }
   return t;
+}
+
+void prepare_turn(Store& store, Turn& t, size_t history_budget_tokens, const QueryVector* query) {
+  const auto conv = store.get_conversation(t.user.conversation_id);
+  if (!conv) throw StoreError("chat not found");
+  // Earlier turns: everything before the question.
+  auto history = store.list_messages(conv->id, kHistoryLimit);
+  history.erase(std::remove_if(history.begin(), history.end(), [&](const Message& m) { return m.seq >= t.user.seq; }),
+                history.end());
+  auto options = options_for(store, *conv, history_budget_tokens);
+  const auto picked = recall(store, conv->project_id, t.user.content, history, query);
+  add_memory(options, picked);
+  t.prompt = assemble_prompt(options, history, t.user.content);
+  t.passages = picked.size();
+  t.assistant.citations = citations_json(picked);
+  if (!picked.empty()) store.set_message_citations(t.assistant.id, t.assistant.citations);
+}
+
+Turn start_turn(Store& store, const std::string& conversation_id, const std::string& text,
+                const std::string& model, size_t history_budget_tokens, const QueryVector* query) {
+  Turn t = begin_turn(store, conversation_id, text, model);
+  prepare_turn(store, t, history_budget_tokens, query);
+  return t;
+}
+
+Turn retry_turn(Store& store, const std::string& assistant_message_id, const std::string& model,
+                size_t history_budget_tokens, const QueryVector* query) {
+  Turn t = begin_retry(store, assistant_message_id, model);
+  prepare_turn(store, t, history_budget_tokens, query);
+  return t;
+}
+
+std::string memory_query(Store& store, const std::string& conversation_id, const std::string& text) {
+  if (query_terms(text).size() >= 2) return text;
+  const auto history = store.list_messages(conversation_id, 20);
+  for (auto it = history.rbegin(); it != history.rend(); ++it)
+    if (it->role == "user" && it->content != text) return it->content + "\n" + text;
+  return text;
+}
+
+std::optional<std::string> retry_question(Store& store, const std::string& assistant_message_id) {
+  const auto answer = store.get_message(assistant_message_id);
+  if (!answer) return std::nullopt;
+  const auto history = store.list_messages(answer->conversation_id, kHistoryLimit);
+  for (size_t i = history.size(); i-- > 0;) {
+    if (history[i].id != answer->id) continue;
+    for (size_t j = i; j-- > 0;)
+      if (history[j].role == "user") return history[j].content;
+    break;
+  }
+  return std::nullopt;
 }
 
 }  // namespace locobrain_core

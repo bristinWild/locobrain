@@ -57,6 +57,14 @@ std::optional<std::string> markdown_heading(std::string_view line) {
   return title;
 }
 
+int heading_level(std::string_view line) {
+  size_t i = 0;
+  while (i < line.size() && line[i] == ' ') ++i;
+  int level = 0;
+  while (i < line.size() && line[i] == '#') ++i, ++level;
+  return level;
+}
+
 bool is_fence(std::string_view line) {
   const std::string t = trim(line);
   return t.rfind("```", 0) == 0 || t.rfind("~~~", 0) == 0;
@@ -137,8 +145,9 @@ std::vector<Passage> split_text(std::string_view text, bool markdown, size_t tar
   if (target_bytes > max_bytes) target_bytes = max_bytes;
   std::vector<Passage> out;
   std::string current;
-  std::string current_heading;  // heading where `current` started
-  std::string heading;          // latest heading seen
+  std::string current_heading;  // heading chain where `current` started
+  std::string heading;          // the chain at this point: "Title › Section › Sub"
+  std::vector<std::pair<int, std::string>> stack;  // open headings (level, title)
   int first = 0, last = 0;
   bool in_fence = false;
 
@@ -166,7 +175,13 @@ std::vector<Passage> split_text(std::string_view text, bool markdown, size_t tar
         if (auto h = markdown_heading(line.text)) {
           // A heading starts a new passage unless the current one is tiny.
           if (current.size() >= 200) flush();
-          heading = *h;
+          // Keep the chain of headings above it, so a passage deep in a
+          // document still says which document and section it is from.
+          const int level = heading_level(line.text);
+          while (!stack.empty() && stack.back().first >= level) stack.pop_back();
+          stack.push_back({level, utf8_prefix(*h, 80)});
+          heading.clear();
+          for (const auto& [lvl, title] : stack) heading += (heading.empty() ? "" : " › ") + title;
           if (current.empty()) current_heading = heading;
         }
       }
@@ -567,6 +582,10 @@ std::vector<SearchHit> pick_passages(const std::vector<SearchHit>& hits, size_t 
 std::string passage_label(const SearchHit& hit) {
   std::string label = hit.path.empty() ? hit.root_title : hit.path;
   if (hit.kind == "file") {
+    // "docs/releases/v0.3.0.md › Forumer 0.3.0 › Not supported": the heading
+    // starts with the path, then the Markdown sections (2.2).
+    if (hit.heading.size() > hit.path.size() && hit.heading.compare(0, hit.path.size(), hit.path) == 0)
+      label = hit.heading;
     if (hit.line_start > 0) {
       label += " (line";
       if (hit.line_end > hit.line_start) label += "s " + std::to_string(hit.line_start) + "–" + std::to_string(hit.line_end);
@@ -578,6 +597,153 @@ std::string passage_label(const SearchHit& hit) {
     if (!hit.heading.empty() && hit.heading != hit.path) label = hit.heading;
   }
   return label;
+}
+
+// ── Meaning search (2.2) ─────────────────────────────────────────────────────
+
+namespace {
+
+void normalise(std::vector<float>& v) {
+  double sum = 0;
+  for (float x : v) sum += static_cast<double>(x) * x;
+  const double norm = std::sqrt(sum);
+  if (norm > 0)
+    for (auto& x : v) x = static_cast<float>(x / norm);
+}
+
+constexpr const char* kHitColumns =
+    "SELECT c.id, c.source_id, COALESCE(s.parent_id, s.id), COALESCE(p.title, s.title), s.kind, "
+    "  CASE WHEN s.kind = 'file' THEN s.path_or_ref ELSE s.title END, "
+    "  c.heading, c.line_start, c.line_end, c.text "
+    "FROM chunks c JOIN sources s ON s.id = c.source_id LEFT JOIN sources p ON p.id = s.parent_id ";
+
+SearchHit read_hit(const Stmt& st) {
+  SearchHit h;
+  h.passage_id = st.integer(0);
+  h.source_id = st.text(1);
+  h.root_id = st.text(2);
+  h.root_title = st.text(3);
+  h.kind = st.text(4);
+  h.path = st.text(5);
+  h.heading = st.text(6);
+  h.line_start = static_cast<int>(st.integer(7));
+  h.line_end = static_cast<int>(st.integer(8));
+  h.text = st.text(9);
+  return h;
+}
+
+}  // namespace
+
+std::vector<PendingPassage> passages_to_embed(Store& store, const std::string& model, size_t limit) {
+  auto st = store.db().prepare(
+      "SELECT id, heading, text FROM chunks WHERE embedding IS NULL OR embedding_model IS NOT ?1 "
+      "ORDER BY id LIMIT ?2");
+  st.bind(1, model).bind(2, static_cast<int64_t>(limit));
+  std::vector<PendingPassage> out;
+  while (st.step()) out.push_back({st.integer(0), st.text(1), st.text(2)});
+  return out;
+}
+
+void store_embedding(Store& store, int64_t passage_id, const std::string& model, std::vector<float> values) {
+  if (values.empty()) return;
+  normalise(values);
+  store.db()
+      .prepare("UPDATE chunks SET embedding = ?2, embedding_model = ?3 WHERE id = ?1")
+      .bind(1, passage_id)
+      .bind_blob(2, values.data(), values.size() * sizeof(float))
+      .bind(3, model)
+      .run();
+}
+
+EmbeddingProgress embedding_progress(Store& store, const std::string& model) {
+  auto st = store.db().prepare(
+      "SELECT COUNT(*), COALESCE(SUM(embedding IS NOT NULL AND embedding_model = ?1), 0) FROM chunks");
+  st.bind(1, model);
+  st.step();
+  return {st.integer(1), st.integer(0)};
+}
+
+bool has_embeddings(Store& store, const std::string& project_id, const std::string& model) {
+  auto st = store.db().prepare(
+      "SELECT EXISTS(SELECT 1 FROM chunks WHERE project_id = ?1 AND embedding_model = ?2 AND embedding IS NOT NULL)");
+  st.bind(1, project_id).bind(2, model);
+  st.step();
+  return st.integer(0) != 0;
+}
+
+std::vector<SearchHit> vector_search(Store& store, const std::string& project_id, const QueryVector& query,
+                                     size_t limit) {
+  std::vector<SearchHit> out;
+  if (query.values.empty()) return out;
+  std::vector<float> q = query.values;
+  normalise(q);
+  // Brute force over the project's vectors: a few thousand passages take
+  // milliseconds. (An index is for later, if projects grow large.)
+  std::vector<std::pair<float, int64_t>> scored;
+  {
+    auto st = store.db().prepare(
+        "SELECT id, embedding FROM chunks WHERE project_id = ?1 AND embedding_model = ?2 AND embedding IS NOT NULL");
+    st.bind(1, project_id).bind(2, query.model);
+    while (st.step()) {
+      const size_t bytes = st.blob_size(1);
+      if (bytes != q.size() * sizeof(float)) continue;  // another dimension: skip
+      const auto* v = static_cast<const float*>(st.blob(1));
+      double dot = 0;
+      for (size_t k = 0; k < q.size(); ++k) dot += static_cast<double>(q[k]) * v[k];
+      if (dot >= query.floor) scored.push_back({static_cast<float>(dot), st.integer(0)});
+    }
+  }
+  std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  if (scored.size() > limit) scored.resize(limit);
+  for (const auto& [sim, id] : scored) {
+    auto st = store.db().prepare(std::string(kHitColumns) + "WHERE c.id = ?1");
+    st.bind(1, id);
+    if (!st.step()) continue;
+    SearchHit h = read_hit(st);
+    h.score = -sim;
+    out.push_back(std::move(h));
+  }
+  return out;
+}
+
+std::vector<SearchHit> fuse(const std::vector<SearchHit>& keyword, const std::vector<SearchHit>& meaning,
+                            size_t limit) {
+  constexpr double k = 60;
+  std::map<int64_t, std::pair<double, const SearchHit*>> score;
+  std::vector<int64_t> order;
+  auto add = [&](const std::vector<SearchHit>& list) {
+    for (size_t r = 0; r < list.size(); ++r) {
+      auto [it, fresh] = score.try_emplace(list[r].passage_id, 0.0, &list[r]);
+      if (fresh) order.push_back(list[r].passage_id);
+      it->second.first += 1.0 / (k + static_cast<double>(r) + 1.0);
+    }
+  };
+  add(keyword);
+  add(meaning);
+  std::stable_sort(order.begin(), order.end(),
+                   [&](int64_t a, int64_t b) { return score[a].first > score[b].first; });
+  std::vector<SearchHit> out;
+  for (int64_t id : order) {
+    if (out.size() >= limit) break;
+    SearchHit h = *score[id].second;
+    h.score = -score[id].first;
+    out.push_back(std::move(h));
+  }
+  return out;
+}
+
+bool worth_meaning_search(std::string_view question) {
+  // "hi", "thanks", "ok": nothing to look up.
+  return query_terms(question).size() >= 2;
+}
+
+std::vector<SearchHit> search_hybrid(Store& store, const std::string& project_id, std::string_view question,
+                                     const QueryVector* query, size_t limit) {
+  auto keyword = search(store, project_id, question, limit);
+  if (!query || query->values.empty()) return keyword;
+  auto meaning = vector_search(store, project_id, *query, limit);
+  if (meaning.empty()) return keyword;
+  return fuse(keyword, meaning, limit);
 }
 
 }  // namespace locobrain_core

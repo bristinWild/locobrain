@@ -147,6 +147,12 @@ void test_import_and_refresh() {
   CHECK_EQ(same.unchanged, size_t(2));
   CHECK_EQ(same.added + same.updated + same.removed, size_t(0));
 
+  // Files split by an older LocoBrain (no version on the hash) are re-split.
+  s.db().prepare("UPDATE sources SET content_hash = substr(content_hash, 1, 16) WHERE parent_id = ?1").bind(1, report.source_id).run();
+  auto resplit = refresh_folder(s, report.source_id);
+  CHECK_EQ(resplit.updated, size_t(2));
+  CHECK_EQ(refresh_folder(s, report.source_id).unchanged, size_t(2));
+
   // Limits.
   ImportLimits tiny;
   tiny.max_files = 1;

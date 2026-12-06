@@ -19,6 +19,8 @@ namespace locobrain_core {
 
 namespace {
 
+constexpr const char* kSplitVersion = "-s2";
+
 std::string lower(std::string_view s) {
   std::string out(s);
   for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -221,7 +223,9 @@ ImportReport run_import(Store& store, const Source& folder, const ImportLimits& 
       ++report.skipped_over_limit;
       continue;
     }
-    const std::string hash = fnv1a64_hex(*text);
+    // The splitter's version is part of the hash, so when splitting changes
+    // (2.2: heading chains), Refresh re-splits every file once.
+    const std::string hash = fnv1a64_hex(*text) + kSplitVersion;
     kept.insert(c.relative);
     ++files_in;
     total_bytes += text->size();
