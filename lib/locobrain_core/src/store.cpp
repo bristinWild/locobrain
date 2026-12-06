@@ -51,11 +51,12 @@ Message read_message(const Stmt& st) {
   m.status = st.text(6);
   m.error = st.optional_text(7);
   m.created_at = st.integer(8);
+  m.citations = st.text(9);
   return m;
 }
 
 constexpr const char* kMessageColumns =
-    "seq, id, conversation_id, role, content, model, status, error, created_at";
+    "seq, id, conversation_id, role, content, model, status, error, created_at, citations";
 
 }  // namespace
 
@@ -257,6 +258,13 @@ void Store::update_message(const std::string& id, const std::string& content, co
       .bind_optional(4, error)
       .bind_optional(5, model)
       .run();
+  if (db_.changes() == 0) throw StoreError("message not found");
+}
+
+void Store::set_message_citations(const std::string& id, const std::string& citations_json) {
+  std::optional<std::string> v;
+  if (!citations_json.empty()) v = citations_json;
+  db_.prepare("UPDATE messages SET citations = ?2 WHERE id = ?1").bind(1, id).bind_optional(2, v).run();
   if (db_.changes() == 0) throw StoreError("message not found");
 }
 

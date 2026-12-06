@@ -176,7 +176,7 @@ Rectangle {
                         }
                     }
 
-                    Text { text: "LocoBrain " + (page.store.appVersion || "") + " · Phase 1"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                    Text { text: "LocoBrain " + (page.store.appVersion || "") + " · Phase 2"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
                 }
             }
         }

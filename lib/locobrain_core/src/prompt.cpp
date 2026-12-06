@@ -22,6 +22,16 @@ std::vector<ChatMessage> assemble_prompt(const PromptOptions& options, const std
     if (!system.empty()) system += "\n\n";
     system += "Instructions for this project:\n" + project;
   }
+  if (!options.memory.empty()) {
+    if (!system.empty()) system += "\n\n";
+    system +=
+        "From this project's memory (notes and files the user added). Use these passages when they help, "
+        "and cite them by number, like [1]. If they don't answer the question, say so, then answer from "
+        "general knowledge and make clear which is which.";
+    for (const auto& m : options.memory) {
+      system += "\n\n[" + std::to_string(m.number) + "] " + m.label + "\n" + m.text;
+    }
+  }
   if (!system.empty()) out.push_back({"system", system});
 
   // Walk back from the newest turn, keeping what fits the budget.

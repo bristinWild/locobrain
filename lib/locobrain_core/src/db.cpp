@@ -122,6 +122,10 @@ std::optional<std::string> Stmt::optional_text(int column) const {
 
 int64_t Stmt::integer(int column) const { return sqlite3_column_int64(stmt_, column); }
 
+double Stmt::real(int column) const { return sqlite3_column_double(stmt_, column); }
+
+bool Stmt::is_null(int column) const { return sqlite3_column_type(stmt_, column) == SQLITE_NULL; }
+
 Transaction::Transaction(Db& db) : db_(db) { db_.exec("BEGIN IMMEDIATE;"); }
 
 Transaction::~Transaction() {

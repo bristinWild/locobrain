@@ -16,6 +16,7 @@ Rectangle {
     signal deleteRequested()
     signal copyRequested(string text)
     signal linkRequested(string url)
+    signal passageRequested(var passage)
 
     color: theme.surface
 
@@ -189,6 +190,7 @@ Rectangle {
                             onLinkRequested: function (url) { page.linkRequested(url) }
                             onRetryRequested: page.store.retry(messageId)
                             onSetupRequested: page.store.openSetup()
+                            onCitationRequested: function (passage) { page.passageRequested(passage) }
                         }
 
                         // Empty chat

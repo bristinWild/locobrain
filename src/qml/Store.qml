@@ -184,10 +184,11 @@ QtObject {
     // ── Projects ─────────────────────────────────────────────────────────────
     function openProject(id) {
         leaveChat()
-        if (selectedProjectId !== id) conversations = []
+        if (selectedProjectId !== id) { conversations = []; sources = [] }
         selectedProjectId = id
         page = "project"
         refreshConversations()
+        refreshSources()
     }
 
     function createProject(name, done) {
@@ -242,7 +243,10 @@ QtObject {
     function messageFields(m) {
         return { messageId: String(m.id), role: String(m.role), content: String(m.content || ""),
                  model: m.model ? String(m.model) : "", status: String(m.status || "complete"),
-                 error: m.error ? String(m.error) : "", createdAt: Number(m.createdAt || 0) }
+                 error: m.error ? String(m.error) : "", createdAt: Number(m.createdAt || 0),
+                 // 2.1: the memory passages the answer was given (JSON text:
+                 // ListModel roles can't hold arrays of objects).
+                 citations: JSON.stringify(Array.isArray(m.citations) ? m.citations : []) }
     }
     function indexOfMessage(id) {
         for (let i = 0; i < messages.count; i++) if (messages.get(i).messageId === id) return i
@@ -362,7 +366,7 @@ QtObject {
 
     // The first project can open before the backend is ready: load its chats
     // once it is.
-    onReadyChanged: if (ready && selectedProjectId) refreshConversations()
+    onReadyChanged: if (ready && selectedProjectId) { refreshConversations(); refreshSources() }
 
     // ── AI Gateway ───────────────────────────────────────────────────────────
     // Check again: the backend shows "checking" and answers in gatewayJson.
@@ -383,5 +387,79 @@ QtObject {
         }
         if (gateway === "ready" && was !== "ready" && was !== "checking")
             notice("AI Gateway connected · " + models.length + " local model" + (models.length === 1 ? "" : "s"), false)
+    }
+
+    // ── Memory (2.1) ─────────────────────────────────────────────────────────
+    // The open project's notes and imported folders, newest change first:
+    // [{id, kind: note | folder, title, path, bytes, status, error, files,
+    //   passages, updatedAt}]
+    property var sources: []
+    function refreshSources() {
+        var pid = selectedProjectId
+        if (!ready || !pid) { sources = []; return }
+        quiet(backend.listSources(pid), function (v) { if (store.selectedProjectId === pid) store.sources = v.sources || [] })
+    }
+
+    // The import running, or the last one that ended (backend.importJson):
+    // {projectId, sourceId, title, state: scanning | reading | done |
+    //  cancelled | error, filesTotal, filesDone, added, updated, unchanged,
+    //  removed, skipped, passages, error}
+    readonly property var importState: parse(backend ? backend.importJson : "") || ({})
+    readonly property bool importing: importState.state === "scanning" || importState.state === "reading"
+    property string lastImportState: ""
+    onImportStateChanged: {
+        var st = importState
+        var was = lastImportState
+        lastImportState = String(st.state || "")
+        if (st.projectId && st.projectId === selectedProjectId && st.state !== was) refreshSources()
+        if (was !== "scanning" && was !== "reading") return   // only report imports seen running
+        if (st.state === "done") {
+            var parts = []
+            if (st.added) parts.push(st.added + " added")
+            if (st.updated) parts.push(st.updated + " updated")
+            if (st.removed) parts.push(st.removed + " removed")
+            if (!parts.length) parts.push("no changes")
+            notice("“" + st.title + "”: " + parts.join(", ") + " · " + (st.passages || 0) + " passages", false)
+        } else if (st.state === "cancelled") {
+            notice("Import cancelled. What was read so far is kept.", false)
+        } else if (st.state === "error") {
+            notice(String(st.error || "The import failed"), true)
+        }
+    }
+
+    function addNote(title, body, done) {
+        var pid = selectedProjectId
+        call(backend.addNote(pid, title, body), function () {
+            store.refreshSources()
+            store.notice("Note saved to memory", false)
+            if (done) done(true, "")
+        }, function (err) { if (done) done(false, err); else store.notice(err, true) })
+    }
+    function updateNote(id, title, body, done) {
+        call(backend.updateNote(id, title, body), function () {
+            store.refreshSources()
+            store.notice("Note saved", false)
+            if (done) done(true, "")
+        }, function (err) { if (done) done(false, err); else store.notice(err, true) })
+    }
+    function getSource(id, done) { call(backend.getSource(id), function (v) { done(v.source) }) }
+    function deleteSource(id) {
+        call(backend.deleteSource(id), function () {
+            store.refreshSources()
+            store.notice("Removed from memory", false)
+        })
+    }
+    function importFolder(path, done) {
+        call(backend.importFolder(selectedProjectId, path), function () { if (done) done(true, "") },
+             function (err) { if (done) done(false, err); else store.notice(err, true) })
+    }
+    function refreshSource(id) { call(backend.refreshSource(id), function () {}) }
+    function cancelImport() { quiet(backend.cancelImport()) }
+    function browseFolder(path, done) {
+        call(backend.browseFolder(path), function (v) { done(v, "") }, function (err) { done(null, err) })
+    }
+    function searchMemory(text, done) {
+        var pid = selectedProjectId
+        call(backend.searchMemory(pid, text), function (v) { done(v.results || []) }, function () { done([]) })
     }
 }

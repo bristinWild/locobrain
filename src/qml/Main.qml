@@ -67,6 +67,11 @@ Item {
                 project: appStore.currentProject
                 onRenameRequested: renameDialog.openWith(appStore.currentProject ? appStore.currentProject.name : "")
                 onDeleteRequested: deleteDialog.open()
+                onAddNoteRequested: noteDialog.openNew()
+                onEditNoteRequested: function (source) { noteDialog.openEdit(source) }
+                onImportRequested: importDialog.openAt("")
+                onDeleteSourceRequested: function (source) { deleteSourceDialog.source = source; deleteSourceDialog.open() }
+                onPassageRequested: function (passage) { passageDialog.show(passage) }
             }
             ChatPage {
                 anchors.fill: parent
@@ -77,6 +82,7 @@ Item {
                 onCopyRequested: function (text) { root.copyText(text) }
                 // LocoBrain never opens a link from an answer by itself.
                 onLinkRequested: function (url) { root.copyText(url, "Link copied. Paste it in your browser to open it.") }
+                onPassageRequested: function (passage) { passageDialog.show(passage) }
             }
             SetupPage {
                 anchors.fill: parent
@@ -201,5 +207,36 @@ Item {
         message: "This deletes the project and all its chats from this device. It can't be undone."
         confirmText: "Delete project"
         onConfirmed: if (appStore.currentProject) appStore.deleteProject(appStore.currentProject.id)
+    }
+
+    // ── Memory (2.1) ─────────────────────────────────────────────────────────
+    ImportFolderDialog { id: importDialog; theme: appTheme; store: appStore }
+
+    NoteDialog {
+        id: noteDialog
+        theme: appTheme
+        onSubmitted: function (sourceId, title, body) {
+            var done = function (ok, err) { if (ok) noteDialog.close(); else noteDialog.error = err }
+            if (sourceId) appStore.updateNote(sourceId, title, body, done)
+            else appStore.addNote(title, body, done)
+        }
+    }
+
+    PassageDialog {
+        id: passageDialog
+        theme: appTheme
+        onCopyRequested: function (text) { root.copyText(text) }
+    }
+
+    ConfirmDialog {
+        id: deleteSourceDialog
+        property var source: null
+        theme: appTheme
+        title: source ? "Remove “" + source.title + "” from memory?" : "Remove from memory?"
+        message: source && source.kind === "folder"
+                 ? "LocoBrain forgets what it read from this folder. The folder itself on your disk isn't touched. You can import it again later."
+                 : "This deletes the note from this device. It can't be undone."
+        confirmText: "Remove"
+        onConfirmed: if (source) appStore.deleteSource(source.id)
     }
 }

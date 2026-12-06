@@ -23,6 +23,8 @@ int main() {
   run("store", test_store);
   run("prompt", test_prompt);
   run("turns", test_turns);
+  run("memory", test_memory);
+  run("importer", test_importer);
   if (lbtest::failures) {
     std::fprintf(stderr, "%d of %d checks failed\n", lbtest::failures, lbtest::checks);
     return 1;

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
+#include <thread>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -54,6 +56,21 @@ public:
   QString retryTurn(QString assistantMessageId, QString model) override;
   QString stopAnswer() override;
   QString checkGateway() override;
+  // Memory (2.1)
+  QString listSources(QString projectId) override;
+  QString getSource(QString id) override;
+  QString addNote(QString projectId, QString title, QString body) override;
+  QString updateNote(QString id, QString title, QString body) override;
+  QString deleteSource(QString id) override;
+  QString importFolder(QString projectId, QString path) override;
+  QString refreshSource(QString id) override;
+  QString cancelImport() override;
+  QString browseFolder(QString path) override;
+  QString searchMemory(QString projectId, QString query) override;
+
+  // Tests only: wait for a running import to end (then its result is queued
+  // to this thread: process events to see it in importJson).
+  void waitForImport();
 
   // Tests only: run without the Logos host, on a fake AI Gateway, in `dir`.
   void startForTests(GatewayTransport* transport, const QString& dir);
@@ -78,6 +95,13 @@ private:
                      const QString& error);
   void publishStream(const QString& status, const QString& text, const QString& model, const QString& error);
 
+  // Runs a folder import or refresh on its own thread, with its own Store
+  // (SQLite connection); progress and the result come back queued.
+  QString startImport(const QString& projectId, const QString& path, const QString& refreshId);
+  void publishImport(const QJsonObject& o);
+  void stopImport();
+  bool importBusyFor(const QString& projectId, const QString& sourceId) const;
+
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;
   std::unique_ptr<GatewayTransport> transport_;   // the real one (owned) when hosted
@@ -87,4 +111,10 @@ private:
   QString streamConversationId_;
   QString streamModel_;
   qint64 lastSaveAt_ = 0;
+  // The import (one at a time)
+  std::thread importThread_;
+  std::atomic<bool> importCancel_{false};
+  std::atomic<bool> importRunning_{false};
+  QString importProjectId_;
+  QString importSourceId_;
 };

@@ -29,4 +29,13 @@ size_t estimate_tokens(std::string_view text);
 // A random 128-bit id as 32 lowercase hex characters.
 std::string new_id();
 
+// `s` as a JSON string literal, quotes included (2.1: citations).
+std::string json_quote(std::string_view s);
+
+// True if `s` is well-formed UTF-8 (no overlongs, no surrogates).
+bool is_valid_utf8(std::string_view s);
+
+// 64-bit FNV-1a of `s` as 16 hex characters: detects changed files on refresh.
+std::string fnv1a64_hex(std::string_view s);
+
 }  // namespace locobrain_core

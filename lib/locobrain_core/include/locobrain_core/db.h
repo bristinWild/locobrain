@@ -66,6 +66,8 @@ class Stmt {
   std::string text(int column) const;                  // NULL -> ""
   std::optional<std::string> optional_text(int column) const;
   int64_t integer(int column) const;
+  double real(int column) const;
+  bool is_null(int column) const;
 
  private:
   sqlite3* db_ = nullptr;

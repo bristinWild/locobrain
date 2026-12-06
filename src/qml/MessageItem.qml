@@ -20,12 +20,18 @@ Item {
     required property string error
     required property string model
     required property double createdAt
+    required property string citations      // JSON: the memory passages it was given (2.1)
     property bool canRetry: false           // the chat's last answer, nothing else running
     property string errorText: error        // `error` in words that say what to do
     signal copyRequested(string text)
     signal linkRequested(string url)
     signal retryRequested()
     signal setupRequested()
+    signal citationRequested(var passage)
+    readonly property var sources: {
+        if (mine || !citations) return []
+        try { var v = JSON.parse(citations); return Array.isArray(v) ? v : [] } catch (e) { return [] }
+    }
 
     readonly property bool mine: role === "user"
     readonly property bool streaming: status === "streaming"
@@ -145,6 +151,45 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAnywhere
                         color: msg.theme.textSecondary; font.family: msg.theme.mono; font.pixelSize: 11
+                    }
+                }
+            }
+            // The memory passages the answer was given (2.1).
+            Flow {
+                Layout.preferredWidth: msg.maxBubble
+                visible: msg.sources.length > 0
+                spacing: 6
+                Text {
+                    height: 26
+                    verticalAlignment: Text.AlignVCenter
+                    text: "From memory"
+                    color: msg.theme.textSecondary; font.family: msg.theme.font; font.pixelSize: 12
+                }
+                Repeater {
+                    model: msg.sources
+                    delegate: Rectangle {
+                        id: chip
+                        required property var modelData
+                        height: 26
+                        width: Math.min(chipText.implicitWidth + 22, msg.maxBubble)
+                        radius: 13
+                        color: chipMouse.containsMouse ? msg.theme.hover : msg.theme.surface
+                        border.color: msg.theme.borderControl
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Source " + chip.modelData.n + ": " + chip.modelData.label
+                        Accessible.onPressAction: msg.citationRequested(chip.modelData)
+                        Text {
+                            id: chipText
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: 11
+                            width: parent.width - 22
+                            elide: Text.ElideMiddle
+                            textFormat: Text.PlainText
+                            text: "[" + chip.modelData.n + "] " + chip.modelData.label
+                            color: msg.theme.textSoft; font.family: msg.theme.font; font.pixelSize: 12
+                        }
+                        MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: msg.citationRequested(chip.modelData) }
                     }
                 }
             }

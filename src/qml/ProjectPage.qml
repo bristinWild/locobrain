@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
-// Project home (approved design): header, meta row, chats, and the project's
-// instructions, model and data location.
+// Project home (approved design): header, meta row, the project's memory
+// (2.1), chats, and the project's instructions, model and data location.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,6 +14,12 @@ Rectangle {
     property string loadedId: ""
     signal renameRequested()
     signal deleteRequested()
+    // Memory (2.1)
+    signal addNoteRequested()
+    signal editNoteRequested(var source)
+    signal importRequested()
+    signal deleteSourceRequested(var source)
+    signal passageRequested(var passage)
 
     color: theme.surface
 
@@ -68,6 +74,7 @@ Rectangle {
             Layout.leftMargin: 28; Layout.bottomMargin: 14
             spacing: 16
             Text { textFormat: Text.StyledText; text: "<b>" + page.conversations.length + "</b> chat" + (page.conversations.length === 1 ? "" : "s"); color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+            Text { textFormat: Text.StyledText; text: "<b>" + page.store.sources.length + "</b> in memory"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
             Text { textFormat: Text.StyledText; text: "Stored on <b>this device</b>"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
             Text { textFormat: Text.StyledText; text: "Created <b>" + page.formatDate(page.project ? page.project.createdAt : 0) + "</b>"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
         }
@@ -93,6 +100,19 @@ Rectangle {
                     columns: width > 760 ? 2 : 1
                     columnSpacing: 20
                     rowSpacing: 20
+
+                    // Memory (2.1): across the top
+                    MemoryCard {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: body.columns
+                        store: page.store
+                        theme: page.theme
+                        onAddNoteRequested: page.addNoteRequested()
+                        onEditNoteRequested: function (source) { page.editNoteRequested(source) }
+                        onImportRequested: page.importRequested()
+                        onDeleteRequested: function (source) { page.deleteSourceRequested(source) }
+                        onPassageRequested: function (passage) { page.passageRequested(passage) }
+                    }
 
                     // Chats
                     ColumnLayout {

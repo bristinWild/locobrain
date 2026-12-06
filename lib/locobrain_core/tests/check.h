@@ -50,3 +50,5 @@ void test_text();
 void test_store();
 void test_prompt();
 void test_turns();
+void test_memory();
+void test_importer();
