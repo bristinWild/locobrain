@@ -86,7 +86,7 @@ Rectangle {
                 implicitHeight: 36
                 theme: page.theme
                 models: page.store.models
-                enabled: page.store.gateway === "found" && page.store.models.length > 0 && !!page.project
+                enabled: page.store.gatewayReady && !!page.project
                 current: page.project && page.project.defaultModel ? page.project.defaultModel : ""
                 defaultLabel: page.store.chatModel ? page.store.chatModel : "No model"
                 menuDefaultLabel: "Use default"
@@ -177,9 +177,11 @@ Rectangle {
                             required property string messageId
                             width: list.width - list.leftMargin - list.rightMargin
                             theme: page.theme
+                            errorText: page.store.friendlyError(error)
                             canRetry: role === "assistant" && index === page.lastAnswerIndex() && !page.store.answering && !page.store.chatBlocker
                             onCopyRequested: function (text) { page.copyRequested(text) }
                             onRetryRequested: page.store.retry(messageId)
+                            onSetupRequested: page.store.openSetup()
                         }
 
                         // Empty chat
@@ -229,10 +231,26 @@ Rectangle {
                             }
                             PillButton {
                                 visible: !!page.store.chatBlocker && page.store.gateway !== "checking"
+                                theme: page.theme; small: true; text: "Set up"
+                                onClicked: page.store.openSetup()
+                            }
+                            PillButton {
+                                visible: !!page.store.chatBlocker && page.store.gateway !== "checking"
                                 theme: page.theme; small: true; text: "Check again"
-                                onClicked: page.store.checkGateway()
+                                onClicked: page.store.checkGateway(true)
                             }
                         }
+                    }
+
+                    // A chosen model that isn't available: say which one is used instead.
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 24; Layout.rightMargin: 24; Layout.topMargin: 8
+                        visible: !!page.store.missingModel && !page.store.chatBlocker && !!page.store.chatModel
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: page.store.missingModel + " isn't available in AI Gateway right now, so " + page.store.chatModel + " answers instead."
+                        color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12
                     }
 
                     Composer {

@@ -160,7 +160,7 @@ Rectangle {
                 anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 10
                 Rectangle {
                     width: 8; height: 8; radius: 4
-                    color: side.store.gateway === "found" && side.store.models.length ? side.theme.accent : side.theme.warn
+                    color: side.store.gatewayReady ? side.theme.accent : side.store.gateway === "checking" ? side.theme.borderControl : side.theme.warn
                 }
                 ColumnLayout {
                     spacing: 0
@@ -169,7 +169,10 @@ Rectangle {
                     Text { text: side.store.gatewayLine; color: side.theme.textSecondary; font.family: side.theme.font; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
                 }
             }
-            MouseArea { id: gwMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: side.store.page = "settings" }
+            Accessible.role: Accessible.Button
+            Accessible.name: "AI Gateway: " + side.store.gatewayLine
+            MouseArea { id: gwMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                onClicked: side.store.gatewayReady || side.store.gateway === "checking" ? side.store.page = "settings" : side.store.openSetup() }
         }
 
         // Settings

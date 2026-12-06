@@ -18,8 +18,10 @@ Item {
     required property string model
     required property double createdAt
     property bool canRetry: false           // the chat's last answer, nothing else running
+    property string errorText: error        // `error` in words that say what to do
     signal copyRequested(string text)
     signal retryRequested()
+    signal setupRequested()
 
     readonly property bool mine: role === "user"
     readonly property bool streaming: status === "streaming"
@@ -135,10 +137,19 @@ Item {
                         id: errorText
                         Layout.fillWidth: true
                         visible: item.status === "error"
-                        text: "Couldn't get an answer: " + (item.error || "something went wrong")
+                        text: item.errorText || "Something went wrong."
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: item.theme.danger; font.family: item.theme.font; font.pixelSize: 13
+                    }
+                    // What AI Gateway actually said, when the words above are ours.
+                    Text {
+                        Layout.fillWidth: true
+                        visible: item.status === "error" && !!item.error && item.errorText.indexOf(item.error) < 0
+                        text: "Details: " + item.error
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        color: item.theme.textSecondary; font.family: item.theme.mono; font.pixelSize: 11
                     }
                 }
             }
@@ -147,6 +158,7 @@ Item {
                 spacing: 4
                 PillButton { theme: item.theme; tiny: true; text: "Copy"; visible: item.content.length > 0; onClicked: item.copyRequested(item.content) }
                 PillButton { theme: item.theme; tiny: true; text: "Retry"; visible: item.canRetry; onClicked: item.retryRequested() }
+                PillButton { theme: item.theme; tiny: true; text: "Open setup"; visible: item.status === "error" && item.errorText.indexOf("setup") >= 0; onClicked: item.setupRequested() }
                 Text {
                     Layout.leftMargin: 6
                     text: [item.model, item.status === "stopped" ? "stopped" : ""].filter(function (x) { return x }).join(" · ")

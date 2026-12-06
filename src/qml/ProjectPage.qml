@@ -216,15 +216,15 @@ Rectangle {
                                     Layout.fillWidth: true
                                     theme: page.theme
                                     models: page.store.models
-                                    enabled: page.store.gateway === "found"
+                                    enabled: page.store.gatewayReady
                                     current: page.project && page.project.defaultModel ? page.project.defaultModel : ""
                                     onChosen: function (modelId) { page.store.setModel(page.project.id, modelId) }
                                 }
                                 Text {
                                     Layout.fillWidth: true; wrapMode: Text.Wrap
-                                    text: page.store.gateway === "found"
-                                          ? (page.store.models.length ? "Local models only. Nothing leaves this device." : "AI Gateway has no local model yet. Connect Ollama in AI Gateway.")
-                                          : page.store.gateway === "missing" ? "Install AI Gateway to choose a model." : "Checking AI Gateway…"
+                                    text: page.store.gatewayReady
+                                          ? "Local models only. Nothing leaves this device."
+                                          : page.store.gateway === "checking" ? "Checking AI Gateway…" : "Set up AI Gateway to choose a model."
                                     color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12
                                 }
                             }

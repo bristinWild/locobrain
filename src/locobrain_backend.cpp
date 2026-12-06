@@ -77,6 +77,8 @@ QJsonObject turnJson(const locobrain_core::Turn& t) {
   };
 }
 
+constexpr const char* kDefaultModelKey = "default_model";
+
 QString ok(QJsonObject o = {}) {
   o.insert(QStringLiteral("ok"), true);
   return toJson(o);
@@ -151,6 +153,7 @@ void LocobrainBackend::openStore() {
     if (recovered) std::cerr << ", " << recovered << " interrupted answer(s) marked stopped";
     std::cerr << std::endl;
     refreshProjects();
+    setDefaultModel(q(store_->get_setting(kDefaultModelKey).value_or("")));
     setReady(true);
     setStatus(QStringLiteral("Ready"));
   } catch (const std::exception& e) {
@@ -312,5 +315,18 @@ QString LocobrainBackend::saveReply(QString messageId, QString content, QString 
       std::cerr << "[locobrain] answer " << m->id << " " << s(status) << ", " << content.size() << " chars"
                 << std::endl;
     return ok();
+  });
+}
+
+// ── Settings (1.5) ───────────────────────────────────────────────────────────
+
+QString LocobrainBackend::chooseDefaultModel(QString model) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    const QString m = model.trimmed();
+    if (m.size() > 200) throw locobrain_core::StoreError("Model name is too long");
+    store_->set_setting(kDefaultModelKey, s(m));
+    setDefaultModel(m);
+    std::cerr << "[locobrain] default model " << (m.isEmpty() ? std::string("cleared") : "set") << std::endl;
+    return ok({{QStringLiteral("defaultModel"), m}});
   });
 }

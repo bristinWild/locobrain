@@ -110,6 +110,20 @@ Every method takes and returns JSON text.
 
 **Basecamp 0.4.1 double-encodes answers to QML.** `logos.callModuleAsync` hands a `tstr` result back as JSON text *encoded again as a JSON string* (`"[{\"id\":…}]"`), so one `JSON.parse` yields a string. Both `parse()` functions unwrap up to two string layers. Found in Basecamp, where LocoBrain first showed "Not found" while AI Gateway was running; Settings now shows AI Gateway's raw answer whenever no model is found, for exactly this kind of problem.
 
+**Gateway states (1.5, `Store.qml`).** From `models()`:
+
+| State | Means | LocoBrain shows |
+|---|---|---|
+| `checking` | first check not answered yet | "Checking…" |
+| `missing` | no answer in 10 s | Setup step 1: start AI Gateway from Basecamp's sidebar, or install it |
+| `noModels` | answers, no models | Setup step 2: add Ollama in AI Gateway → Connectors |
+| `noLocal` | only remote models | Setup step 2, saying LocoBrain only uses models on this device |
+| `ready` | at least one `privacy: "local"` model | chat |
+
+**A module that isn't running doesn't stay silent:** Basecamp answers for it with its own JSON notice, `{"error":"timeout","method":"models","module":"ai_gateway_core"}`. LocoBrain treats that shape (`error` + `module`, no `ok`) as "not running", in the status check and in a chat. While AI Gateway answers but lists no model, LocoBrain also asks it to `refreshModels()`, at most every 20 s. `connectors()` tells "no provider" from "a provider is set up but has no model" (Ollama not running or empty).
+
+LocoBrain re-checks by itself every 5 s until `ready`, then every minute, and on AI Gateway's `modelsChanged` event; a change to `ready` shows a toast. The setup screen opens once per session when the first check isn't `ready`, and any time from the sidebar's AI Gateway card. Chat errors from AI Gateway are shown in words that say what to do (runtime unreachable, model missing, no local model), with AI Gateway's own text under them. Model choice: the project's model, else LocoBrain's default, else AI Gateway's default (if local), else the first local model; a chosen model that isn't available is named above the composer.
+
 **What LocoBrain does (1.4, `src/qml/GatewayClient.qml`):** polls `job(jobId)` every 400 ms and on each `jobUpdate` for its `watchId`, like AI Gateway's own view. It reads the whole text each time (local answers are short); switch to `jobDelta` if long answers ever make polling heavy. Stop sends `cancel` and ends the answer at once with what arrived. Two polls can cross, so text never goes backwards; after 8 failed polls in a row the answer ends as an error ("Lost contact with AI Gateway").
 
 ### Models
@@ -172,11 +186,13 @@ Rules:
 |---|---|
 | `appVersion`, `ready`, `status`, `dataPath` | Startup state and where the database is |
 | `projectsJson` | Every project, most recently active first (with `chatCount`) |
+| `defaultModel` | LocoBrain's default chat model, `""` = AI Gateway's choice (1.5; saved in the `settings` table) |
 
 **Slots**
 | Slot | Does |
 |---|---|
 | `hello()` | Startup check |
+| `chooseDefaultModel(model)` | Sets `defaultModel` (not `setDefaultModel`: that is the PROP's generated setter) |
 | `createProject`, `renameProject`, `setProjectInstructions`, `setProjectModel`, `deleteProject` | Projects (1.3) |
 | `listConversations(projectId)`, `createConversation(projectId)`, `renameConversation`, `deleteConversation` | Chats (1.4) |
 | `listMessages(conversationId)` | A chat and its latest 200 messages |
@@ -255,7 +271,7 @@ locobrain/
 │       ├── Store.qml            view-side data layer: backend calls, navigation, chats, answers
 │       ├── GatewayClient.qml    the Model client (the only code that talks to models)
 │       ├── Theme.qml            design tokens (§6)
-│       ├── Sidebar.qml, WelcomePage.qml, ProjectPage.qml, ChatPage.qml, SettingsPage.qml
+│       ├── Sidebar.qml, WelcomePage.qml, ProjectPage.qml, ChatPage.qml, SetupPage.qml, SettingsPage.qml
 │       ├── MessageItem.qml, Composer.qml, LogoMark.qml
 │       ├── PillButton.qml, ModelPicker.qml, Toast.qml
 │       └── TextPromptDialog.qml, ConfirmDialog.qml
@@ -281,7 +297,7 @@ Each milestone ends with something runnable. Don't start the next until the curr
 | **1.2** ✅ | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
 | **1.3** ✅ | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
 | **1.4** ✅ | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
-| **1.5** | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
+| **1.5** ✅ | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
 | **1.6** | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
 | **1.7** | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
 
@@ -353,6 +369,8 @@ nix build .#lgx-portable -L     # → result/*.lgx
 ```
 Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama must be running with a model pulled (`ollama pull qwen2.5:0.5b`) and connected in AI Gateway → Connectors.
 
+**1.5 verified in Basecamp 0.4.1 (2026-12-06):** LocoBrain alone reaches AI Gateway (dependency), ready without opening AI Gateway's app; Ollama stopped gives "Couldn't reach the model runtime…" with *Connection refused* under it; chat works again once Ollama is back.
+
 **Verified in Basecamp 0.4.1 (2026-12-06):** chat with `qwen2.5:0.5b` through AI Gateway (Ollama connector), streaming, Stop, Retry, delete, and chats surviving a restart.
 
 **What was checked before hand-off (1.4):** `locobrain_core` tests (g++ with address and undefined-behaviour sanitizers, and clang); the backend compiled against Qt 6.4 + QtRemoteObjects with the real `logos_ui_plugin_context.h` and run through every SLOT in a smoke test (sanitizers on); every QML file through `qmllint`; and the real QML driven offscreen against a fake backend and a fake AI Gateway that streams: send, stream, save, stop, retry, error, blocked, new/empty chats.
@@ -389,6 +407,8 @@ Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama m
 | 2026-12-06 | A chat made with New chat and left empty and unnamed is deleted when you leave it; other empty chats are kept | No pile of empty "New chat" entries; never deletes something the user named |
 | 2026-12-06 | Answers shown as plain text until 1.6 | Qt's `MarkdownText` loads remote images |
 | 2026-12-06 | Composer is a plain `TextEdit` in a `Flickable`, not a styled `TextArea` | Same reason as the rest of the UI: Basecamp's macOS style ignores custom backgrounds |
+| 2026-12-06 | Gateway status is re-checked automatically (5 s until ready, then 60 s, plus `modelsChanged`) instead of only on Check again | Opening AI Gateway or adding Ollama shows up in LocoBrain without a click |
+| 2026-12-06 | **`ai_gateway_core` is a declared dependency**, its contract vendored at `contracts/ai_gateway_core.lidl` (copied unchanged from AI Gateway 0.1.10's package, `assets/lidl/`) and wired in with `dependency_overrides` | Basecamp starts a core module only with an app that depends on it: without this, LocoBrain's calls time out until the user opens AI Gateway's app. Cost: LocoBrain needs AI Gateway installed, and `nix run` (which can't bundle AI Gateway) may not load it. Update the LIDL copy when AI Gateway's core changes its API |
 | 2026-12-06 | Phase 1 stores data unencrypted (0600 file), encryption arrives in Phase 2 | Key-management choice belongs with the memory work; schema and storage sit behind one interface so the switch is contained |
 
 ---
@@ -406,4 +426,5 @@ Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama m
 | How do Basecamp modules identify callers? | Phase 3 | Open |
 | logos-module-builder version to pin (Basecamp 0.4.1) | 1.1 | 0.3.2, same as Forumer 0.3.0 (builds for Basecamp 0.4) |
 | Does the core verify `caller`, or can any module claim any name? | Phase 3 | Open |
+| Is `ai_gateway_core` running when only LocoBrain is opened (not AI Gateway's app)? | 1.5 | Without a dependency, no (calls answer with Basecamp's own `{"error":"timeout","module":"ai_gateway_core"}`). With the declared dependency (0.1.1), yes: verified in Basecamp 0.4.1 |
 | `LogosUiPluginContext` (ui-host backend) is deprecated: move to `"backend": "module"` + `LogosModuleContext`, which gets a host-provided persistence path | Before 1.7 | Open: still works (Forumer uses it) |

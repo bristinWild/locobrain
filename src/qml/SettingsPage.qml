@@ -51,14 +51,15 @@ Rectangle {
                                     Text { text: "AI Gateway"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
                                     Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Where LocoBrain sends chat requests. Providers are managed in AI Gateway. LocoBrain only uses local models."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
                                 }
-                                PillButton { theme: page.theme; small: true; text: "Check again"; onClicked: page.store.checkGateway() }
+                                PillButton { theme: page.theme; small: true; text: "Open setup"; visible: !page.store.gatewayReady && page.store.gateway !== "checking"; onClicked: page.store.openSetup() }
+                                PillButton { theme: page.theme; small: true; text: "Check again"; onClicked: page.store.checkGateway(true) }
                             }
                             GridLayout {
                                 Layout.fillWidth: true
                                 columns: 3; columnSpacing: 10
                                 Repeater {
                                     model: [
-                                        { label: "Status", value: page.store.gateway === "found" ? "Ready" : page.store.gateway === "missing" ? "Not found" : "Checking…", dot: true },
+                                        { label: "Status", value: ({ ready: "Ready", missing: "Not running", noModels: "No model yet", noLocal: "No local model", checking: "Checking…" })[page.store.gateway] || "Checking…", dot: true },
                                         { label: "Provider", value: page.store.models.length ? (page.store.models[0].connectorName || "Local") + " · local" : "None", dot: false },
                                         { label: "Local models", value: String(page.store.models.length), dot: false }
                                     ]
@@ -74,7 +75,7 @@ Rectangle {
                                             Row {
                                                 spacing: 6
                                                 Rectangle { visible: tile.modelData.dot; width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter
-                                                            color: page.store.gateway === "found" ? page.theme.accent : page.theme.warn }
+                                                            color: page.store.gatewayReady ? page.theme.accent : page.theme.warn }
                                                 Text { text: tile.modelData.value; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 14; font.weight: Font.Medium }
                                             }
                                         }
@@ -85,9 +86,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 visible: page.store.gateway !== "checking" && page.store.models.length === 0
                                 wrapMode: Text.Wrap
-                                text: page.store.gateway === "missing"
-                                      ? "LocoBrain couldn't get an answer from AI Gateway. Make sure AI Gateway is installed, open it once, then press Check again."
-                                      : "AI Gateway is running but has no local model. In AI Gateway → Connectors, add Ollama, then press Check again."
+                                text: page.store.chatBlocker + " LocoBrain checks again every few seconds."
                                 color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13
                             }
                             Text {
@@ -97,6 +96,25 @@ Rectangle {
                                 text: "AI Gateway answered: " + page.store.gatewayDiag
                                 textFormat: Text.PlainText
                                 color: page.theme.textSecondary; font.family: page.theme.mono; font.pixelSize: 11
+                            }
+                            // LocoBrain's default model (a project's own model wins).
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: page.store.gatewayReady
+                                spacing: 12
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 2
+                                    Text { text: "Default model"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 14; font.weight: Font.Medium }
+                                    Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Used by projects that don't pick their own."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                                }
+                                ModelPicker {
+                                    Layout.preferredWidth: 260
+                                    theme: page.theme
+                                    models: page.store.models
+                                    current: page.store.defaultModel
+                                    defaultLabel: "AI Gateway's choice"
+                                    onChosen: function (modelId) { page.store.chooseDefaultModel(modelId) }
+                                }
                             }
                         }
                     }

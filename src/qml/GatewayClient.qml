@@ -57,6 +57,12 @@ QtObject {
         Qt.callLater(function () { try { once(logos.callModule("ai_gateway_core", method, args)) } catch (e) { once("") } })
     }
 
+    // Basecamp's own notice for a module that isn't running (see Store.qml).
+    function isHostError(v) {
+        return v !== null && typeof v === "object" && !Array.isArray(v)
+            && typeof v.error === "string" && v.module !== undefined && v.ok === undefined
+    }
+
     // Starts an answer. `messages` is [{role, content}] (from the backend's
     // startTurn). Returns false if an answer is already running.
     function start(model, messages, onText, onEnd) {
@@ -69,7 +75,7 @@ QtObject {
         call("chat", [caller, JSON.stringify(req)], function (r) {
             client.starting = false
             var v = client.parse(r)
-            if (!v) { client.finish("error", "", "", "AI Gateway didn't answer. Is it running?"); return }
+            if (!v || client.isHostError(v)) { client.finish("error", "", "", "AI Gateway isn't running"); return }
             if (v.ok === false || !v.jobId) { client.finish("error", "", "", String(v.error || "AI Gateway couldn't start the answer")); return }
             client.jobId = String(v.jobId)
             client.watchId = String(v.watchId || "")
@@ -105,7 +111,7 @@ QtObject {
             if (id !== client.jobId) return       // stopped or replaced meanwhile
             client.polling = false
             var v = client.parse(r)
-            if (!v || v.ok === false) {
+            if (!v || v.ok === false || client.isHostError(v)) {
                 if (++client.misses >= 8)
                     client.finish("error", client.text, "", v && v.error ? String(v.error) : "Lost contact with AI Gateway")
                 return

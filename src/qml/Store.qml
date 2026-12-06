@@ -47,12 +47,20 @@ QtObject {
     readonly property GatewayClient client: GatewayClient {}
 
     // ── AI Gateway ───────────────────────────────────────────────────────────
-    property string gateway: "checking"     // checking | found | missing
+    // checking  first check not answered yet
+    // missing   no answer: AI Gateway isn't installed, or its engine isn't running
+    // noModels  AI Gateway answers but has no provider (no models at all)
+    // noLocal   it has models, but none run on this device
+    // ready     at least one local model
+    property string gateway: "checking"
     property var models: []                 // local models only: [{id, name, connectorName}]
-    property string gatewayDefaultModel: "" // AI Gateway's default, if it is local
+    property int remoteModelCount: 0        // models LocoBrain won't use (not local)
+    property int connectorCount: -1         // providers set up in AI Gateway (-1 = unknown)
+    property double lastRefreshAt: 0        // last refreshModels() we asked for
+    property string gatewayDefaultModel: "" // AI Gateway's own default
+    readonly property bool gatewayReady: gateway === "ready"
+    readonly property string defaultModel: backend ? backend.defaultModel : ""
 
-    // The model a chat in this project uses: the project's own, else AI
-    // Gateway's default, else the first local model.
     function hasModel(id) {
         for (let i = 0; i < models.length; i++) if (models[i].id === id) return true
         return false
@@ -61,21 +69,76 @@ QtObject {
         for (let i = 0; i < models.length; i++) if (models[i].id === id) return models[i]
         return null
     }
+    // The model a chat uses: the project's own, else LocoBrain's default,
+    // else AI Gateway's default (if local), else the first local model.
     function modelFor(project) {
         if (project && project.defaultModel && hasModel(project.defaultModel)) return project.defaultModel
+        if (defaultModel && hasModel(defaultModel)) return defaultModel
         if (gatewayDefaultModel && hasModel(gatewayDefaultModel)) return gatewayDefaultModel
         return models.length ? models[0].id : ""
     }
     readonly property string chatModel: modelFor(currentProject)
+    // A model someone chose that isn't available now ("" = none).
+    readonly property string missingModel: !gatewayReady ? ""
+        : currentProject && currentProject.defaultModel && !hasModel(currentProject.defaultModel) ? currentProject.defaultModel
+        : defaultModel && !hasModel(defaultModel) ? defaultModel : ""
+
     // Why chatting isn't possible right now ("" = it is).
     readonly property string chatBlocker: gateway === "checking" ? "Checking AI Gateway…"
-        : gateway === "missing" ? "AI Gateway isn't running. Install it from the Basecamp catalog to chat."
-        : !models.length ? "No local model yet. Connect Ollama in AI Gateway → Connectors."
+        : gateway === "missing" ? "AI Gateway isn't running. Open AI Gateway from Basecamp's sidebar once, or install it from Discover Applications."
+        : gateway === "noModels" && connectorCount > 0 ? "AI Gateway has a provider set up but sees no model. Make sure Ollama is running and has a model."
+        : gateway === "noModels" ? "AI Gateway has no model yet. Add Ollama in AI Gateway → Connectors."
+        : gateway === "noLocal" ? "AI Gateway only has remote models. LocoBrain uses models on this device: add Ollama in AI Gateway → Connectors."
         : ""
-    readonly property string gatewayLine: gateway === "found"
-        ? (models.length ? "Ready · " + models.length + " local model" + (models.length === 1 ? "" : "s")
-                         : "No local model yet")
-        : gateway === "missing" ? "Not found" : "Checking…"
+    readonly property string gatewayLine: gateway === "ready"
+        ? "Ready · " + models.length + " local model" + (models.length === 1 ? "" : "s")
+        : gateway === "noModels" ? (connectorCount > 0 ? "Provider not answering" : "No model yet")
+        : gateway === "noLocal" ? "No local model"
+        : gateway === "missing" ? "Not running" : "Checking…"
+
+    function chooseDefaultModel(id) {
+        call(backend.chooseDefaultModel(id), function () {
+            store.notice(id ? "Default model: " + id : "Default model: AI Gateway's choice", false)
+        })
+    }
+
+    // A chat error from AI Gateway, in words that say what to do. The raw
+    // text stays saved with the message and is shown under this.
+    function friendlyError(raw) {
+        var e = String(raw || "")
+        var low = e.toLowerCase()
+        if (!e) return "Something went wrong."
+        if (/ai gateway isn.t running/.test(low))
+            return "AI Gateway isn't running. Click AI Gateway in Basecamp's sidebar to start it, then press Retry."
+        if (/connection refused|couldn.t connect|could not connect|failed to connect|econnrefused|unreachable|timed out|timeout|network error|host not found|connection reset/.test(low))
+            return "Couldn't reach the model runtime. Make sure Ollama is running, then press Retry."
+        if (/model/.test(low) && /not found|no such|unknown|try pulling|pull/.test(low))
+            return "This model isn't available in Ollama. Pull it again or pick another model, then press Retry."
+        if (/privacy|no model|no connector|no provider|no route|no available/.test(low))
+            return "No model on this device is available in AI Gateway right now. Open setup to connect one."
+        if (/lost contact|didn.t answer|not running/.test(low))
+            return "AI Gateway stopped answering. Open AI Gateway, then press Retry."
+        return "Couldn't get an answer: " + e
+    }
+
+    // Setup: shown once per session when the first check finds AI Gateway
+    // not ready, and any time from the sidebar's AI Gateway card.
+    property bool setupDismissed: false
+    property bool firstCheckDone: false
+    function openSetup() { leaveChat(); page = "setup" }
+    function finishSetup() {
+        setupDismissed = true
+        if (projects.length) {
+            if (!currentProject) selectedProjectId = projects[0].id
+            newChat()
+        } else page = "home"
+    }
+    function lookAround() {
+        setupDismissed = true
+        if (currentProject) openProject(currentProject.id)
+        else if (projects.length) openProject(projects[0].id)
+        else page = "home"
+    }
 
     signal notice(string text, bool isError)
 
@@ -94,6 +157,14 @@ QtObject {
             if (typeof v !== "string") return (v !== null && typeof v === "object") ? v : null
         }
         return null
+    }
+
+    // Basecamp answers for a module that isn't running with its own notice,
+    // e.g. {"error": "timeout", "method": "models", "module": "ai_gateway_core"}.
+    // That is not AI Gateway talking.
+    function isHostError(v) {
+        return v !== null && typeof v === "object" && !Array.isArray(v)
+            && typeof v.error === "string" && v.module !== undefined && v.ok === undefined
     }
 
     // Runs a backend SLOT call (a pending reply) and hands the parsed answer
@@ -342,11 +413,30 @@ QtObject {
         }
     }
 
-    // If models() never answers, don't stay on "Checking…" for good.
+    // If models() never answers, don't stay "Checking…" for good.
     readonly property Timer checkWatchdog: Timer {
         interval: 10000
-        onTriggered: if (store.gateway === "checking") {
-            store.gateway = "missing"; store.models = []; store.gatewayDiag = "no answer within 10 s"
+        onTriggered: if (store.checkInFlight) {
+            store.checkInFlight = false
+            store.gatewayDiag = "no answer within 10 s"
+            store.applyGatewayState("missing", [], 0)
+        }
+    }
+
+    // Re-check on its own: every 5 s until AI Gateway is ready (so opening
+    // AI Gateway or adding Ollama is picked up without a click), then every
+    // minute, and whenever AI Gateway says its models changed.
+    readonly property Timer recheck: Timer {
+        interval: store.gatewayReady ? 60000 : 5000
+        repeat: true
+        running: store.firstCheckDone
+        onTriggered: store.checkGateway(false)
+    }
+    property Connections gatewayEvents: Connections {
+        target: (typeof logos !== "undefined") ? logos : null
+        ignoreUnknownSignals: true
+        function onModuleEventReceived(module, event, data) {
+            if (module === "ai_gateway_core" && event === "modelsChanged") store.checkGateway(false)
         }
     }
 
@@ -361,26 +451,65 @@ QtObject {
 
     onReadyChanged: if (ready && selectedProjectId) refreshConversations()
 
-    function checkGateway() {
-        gateway = "checking"
+    property bool checkInFlight: false
+    // manual: a button press, shows "Checking…" while it runs. Background
+    // checks change nothing on screen until the answer differs.
+    function checkGateway(manual) {
+        if (checkInFlight) return
+        checkInFlight = true
+        if (manual) gateway = "checking"
         checkWatchdog.restart()
         gatewayCall("settings", [], function (r) {
             var v = store.parse(r)
             store.gatewayDefaultModel = v && v.defaultModel ? String(v.defaultModel) : ""
         })
         gatewayCall("models", [], function (r) {
+            if (!store.checkInFlight) return      // the watchdog already gave up
+            store.checkInFlight = false
             store.checkWatchdog.stop()
             store.gatewayDiag = store.describeAnswer(r)
             var v = store.parse(r)
             // Any JSON answer means AI Gateway is there. The list may come bare
             // or wrapped ({models: […]}); an error object means "there, no models".
-            if (v === null) { store.gateway = "missing"; store.models = []; return }
+            if (v === null || store.isHostError(v)) { store.applyGatewayState("missing", [], 0); return }
             if (!Array.isArray(v)) v = Array.isArray(v.models) ? v.models : []
-            var local = []
-            for (let i = 0; i < v.length; i++)
-                if (v[i] && v[i].privacy === "local") local.push({ id: String(v[i].id), name: String(v[i].name || v[i].id), connectorName: String(v[i].connectorName || "") })
-            store.models = local
-            store.gateway = "found"
+            var local = [], remote = 0
+            for (let i = 0; i < v.length; i++) {
+                if (!v[i]) continue
+                if (v[i].privacy === "local") local.push({ id: String(v[i].id), name: String(v[i].name || v[i].id), connectorName: String(v[i].connectorName || "") })
+                else remote++
+            }
+            store.applyGatewayState(local.length ? "ready" : remote ? "noLocal" : "noModels", local, remote)
+            // AI Gateway fills its model list from its providers when its own
+            // app asks (refreshModels). Until then models() can be empty even
+            // with Ollama set up and running, so ask for that ourselves, at
+            // most every 20 s; modelsChanged or the next check picks it up.
+            if (!local.length && Date.now() - store.lastRefreshAt > 20000) {  // (only reached when AI Gateway answered)
+                store.lastRefreshAt = Date.now()
+                store.gatewayCall("refreshModels", [], function () { Qt.callLater(function () { store.checkGateway(false) }) })
+            }
         })
+        gatewayCall("connectors", [], function (r) {
+            var v = store.parse(r)
+            if (v === null || store.isHostError(v)) { store.connectorCount = -1; return }
+            if (!Array.isArray(v)) v = Array.isArray(v.connectors) ? v.connectors : []
+            store.connectorCount = v.length
+        })
+    }
+
+    function sameModels(a, b) {
+        if (a.length !== b.length) return false
+        for (let i = 0; i < a.length; i++) if (a[i].id !== b[i].id || a[i].connectorName !== b[i].connectorName) return false
+        return true
+    }
+    function applyGatewayState(state, local, remote) {
+        var was = gateway, first = !firstCheckDone
+        if (!sameModels(models, local)) models = local
+        remoteModelCount = remote
+        gateway = state
+        firstCheckDone = true
+        if (first && state !== "ready" && !setupDismissed && (page === "home" || page === "project")) openSetup()
+        if (!first && was !== "ready" && was !== "checking" && state === "ready")
+            notice("AI Gateway connected · " + local.length + " local model" + (local.length === 1 ? "" : "s"), false)
     }
 }

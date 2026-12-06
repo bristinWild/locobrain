@@ -46,6 +46,12 @@ class Locobrain
     //     "privacyMode", "createdAt", "updatedAt" (ms), "chatCount"}, …]
     PROP(QString projectsJson="[]" READONLY)
 
+    // LocoBrain's default chat model ("" = let AI Gateway choose). A
+    // project's own model wins over it. Set from the setup screen or Settings.
+    PROP(QString defaultModel="" READONLY)
+    // (Not "setDefaultModel": that name is the PROP's generated setter.)
+    SLOT(QString chooseDefaultModel(QString model))
+
     // Each returns {"ok": true, "project": {…}} or {"ok": false, "error": "…"}.
     // Errors are written for the user ("Project name can't be empty").
     SLOT(QString createProject(QString name))

@@ -1,6 +1,6 @@
 // LocoBrain: app shell (approved design, docs/DEVELOPMENT.md §6).
 //
-// Sidebar on the left; Welcome, Project, Chat or Settings on the right. All data
+// Sidebar on the left; Welcome, Project, Chat, Setup or Settings on the right. All data
 // flows through Store.qml; the backend is LocoBrain's C++ replica
 // (src/locobrain.rep), reached with logos.module("locobrain").
 
@@ -29,7 +29,7 @@ Item {
 
     Component.onCompleted: {
         appStore.viewReady = appStore.backend !== null && logos.isViewModuleReady("locobrain")
-        appStore.checkGateway()
+        appStore.checkGateway(true)
     }
 
     Rectangle { anchors.fill: parent; color: appTheme.surface }
@@ -69,13 +69,13 @@ Item {
                 store: appStore; theme: appTheme
                 onRenameRequested: renameChatDialog.openWith(appStore.conversation ? appStore.conversation.title : "")
                 onDeleteRequested: deleteChatDialog.open()
-                onCopyRequested: function (text) {
-                    clipboard.text = text
-                    clipboard.selectAll()
-                    clipboard.copy()
-                    clipboard.text = ""
-                    toast.show("Copied to clipboard", false)
-                }
+                onCopyRequested: function (text) { root.copyText(text) }
+            }
+            SetupPage {
+                anchors.fill: parent
+                visible: appStore.page === "setup"
+                store: appStore; theme: appTheme
+                onCopyRequested: function (text) { root.copyText(text) }
             }
             SettingsPage {
                 anchors.fill: parent
@@ -137,6 +137,13 @@ Item {
     }
 
     // QML has no clipboard API: copy through an invisible TextEdit.
+    function copyText(text) {
+        clipboard.text = text
+        clipboard.selectAll()
+        clipboard.copy()
+        clipboard.text = ""
+        toast.show("Copied to clipboard", false)
+    }
     TextEdit { id: clipboard; visible: false; textFormat: TextEdit.PlainText }
 
     TextPromptDialog {
