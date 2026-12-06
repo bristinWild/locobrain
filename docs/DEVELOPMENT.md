@@ -269,7 +269,8 @@ Planned; create as each milestone needs it.
 
 ```
 locobrain/
-├── flake.nix, flake.lock, metadata.json     Logos module build (logos-module-builder 0.3.2, pinned)
+├── flake.nix, flake.lock, metadata.json     Logos module build (logos-module-builder 0.4.0, pinned)
+├── .github/workflows/ci.yml     tests, .lgx for macOS + Linux, releases (1.7)
 ├── CMakeLists.txt
 ├── icons/icon.png
 ├── README.md                    product design (V1)
@@ -394,6 +395,13 @@ nix build .#lgx-portable -L     # → result/*.lgx
 Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama must be running with a model pulled (`ollama pull qwen2.5:0.5b`) and connected in AI Gateway → Connectors.
 
 **Moving to builder 0.4.0 (1.7).** After pulling the flake change, update the lock once: `nix flake update logos-module-builder`. Check the package carries the backend module: `tar -tzf result/*.lgx | grep _backend_plugin`. In Basecamp's log, look for `Module loaded: locobrain_backend` and no `DEPRECATED` line for LocoBrain. `nix run` can't test LocoBrain any more (it can't bundle AI Gateway, which LocoBrain depends on); test in Basecamp.
+
+**CI (1.7, `.github/workflows/ci.yml`).** On every push to `main` and every pull request:
+1. **Tests** (Ubuntu, plain apt packages, `LOCOBRAIN_NO_NIX=1`): `tests/markdown.test.js`, `scripts/test-core.sh`, `scripts/test-backend.sh`.
+2. **Package** on macOS (Apple silicon, variant `darwin-arm64`) and Linux (x86_64, variant `linux-amd64`): `nix build .#lgx-portable` with Logos' binary cache read-only (`logos-co/setup-nix-cache-action`, no tokens), then checks the `.lgx` holds the backend module and its variant, and uploads `locobrain-<version>-<variant>.lgx` plus a `.sha256` as run artifacts.
+3. **Release**, only for a tag `v<version>`: the tag must match `metadata.json`'s version; publishes a GitHub release with both packages.
+
+To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1.3 && git push origin main v0.1.3`.
 
 **1.7 backend move, checked in Basecamp 0.4.1 (2026-12-07):** the log shows `Module loaded: locobrain_backend`, `database copied from the pre-1.7 folder`, no `DEPRECATED` line; chat, Stop, Retry work; `Module unloaded: locobrain_backend` on close. Harmless log lines: intents_module can't read `plugins/locobrain/locobrain_backend/metadata.json` (info level; Basecamp looks for a per-module folder the `.lgx` doesn't use), and after Stop AI Gateway logs `QIODevice::read … device not open` (its own HTTP reply being cancelled).
 
