@@ -49,3 +49,4 @@ inline int checks = 0;
 void test_text();
 void test_store();
 void test_prompt();
+void test_turns();

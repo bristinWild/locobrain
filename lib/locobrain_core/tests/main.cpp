@@ -22,6 +22,7 @@ int main() {
   run("text", test_text);
   run("store", test_store);
   run("prompt", test_prompt);
+  run("turns", test_turns);
   if (lbtest::failures) {
     std::fprintf(stderr, "%d of %d checks failed\n", lbtest::failures, lbtest::checks);
     return 1;

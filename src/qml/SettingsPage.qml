@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // Settings (approved design): AI Gateway, your data, version.
 // The default model and the theme switch arrive with chat (1.4) and polish (1.6).
 import QtQuick

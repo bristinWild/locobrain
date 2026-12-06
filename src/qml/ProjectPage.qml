@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // Project home (approved design): header, meta row, chats, and the project's
 // instructions, model and data location.
 import QtQuick
@@ -9,33 +10,21 @@ Rectangle {
     property var store
     property var theme
     property var project: null
-    property var conversations: []
+    readonly property var conversations: store.conversations
     property string loadedId: ""
     signal renameRequested()
     signal deleteRequested()
 
     color: theme.surface
 
-    function reload() {
-        if (!project) { conversations = []; return }
-        var id = project.id
-        store.loadConversations(id, function (list) { if (page.project && page.project.id === id) page.conversations = list })
-    }
-    // Reset the editors only when another project opens, not on every update.
+    // Reset the editor only when another project opens, not on every update.
+    // (Its chats are loaded by the Store when it opens.)
     onProjectChanged: {
         if (!project) { loadedId = ""; return }
         if (project.id !== loadedId) {
             loadedId = project.id
             instructionsEdit.text = project.instructions || ""
-            reload()
         }
-    }
-
-    // The first project can open before the backend reports ready: load its
-    // chats again once it does.
-    Connections {
-        target: page.store
-        function onReadyChanged() { if (page.store.ready) page.reload() }
     }
 
     function formatDate(ms) { return ms ? Qt.formatDate(new Date(ms), "d MMM yyyy") : "" }
@@ -71,7 +60,7 @@ Rectangle {
                     Text { text: "Private"; color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
             }
             PillButton { theme: page.theme; small: true; text: "Rename"; onClicked: page.renameRequested() }
-            PillButton { theme: page.theme; kind: "primary"; icon: "plus"; text: "New chat"; enabled: false }
+            PillButton { theme: page.theme; kind: "primary"; icon: "plus"; text: "New chat"; enabled: page.store.ready; onClicked: page.store.newChat() }
         }
 
         // ── Meta row ─────────────────────────────────────────────────────────
@@ -120,8 +109,12 @@ Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: chatCol.implicitHeight + 32
                                 radius: page.theme.radiusCard
-                                color: page.theme.surface
+                                color: chatMouse.containsMouse ? page.theme.surfaceMuted : page.theme.surface
                                 border.color: page.theme.border
+                                Accessible.role: Accessible.Button
+                                Accessible.name: chat.modelData.title || "New chat"
+                                MouseArea { id: chatMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: page.store.openChat(chat.modelData.id) }
                                 ColumnLayout {
                                     id: chatCol
                                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -148,7 +141,7 @@ Rectangle {
                                 anchors.centerIn: parent
                                 spacing: 6
                                 Text { Layout.alignment: Qt.AlignHCenter; text: "No chats yet"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
-                                Text { Layout.alignment: Qt.AlignHCenter; text: "Chats in this project will show up here."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+                                Text { Layout.alignment: Qt.AlignHCenter; text: "Press New chat to ask your first question."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
                             }
                         }
                     }

@@ -12,7 +12,7 @@
 //     view that connects late would miss it.
 //
 // Grows milestone by milestone (docs/DEVELOPMENT.md, section 5):
-//   1.1 skeleton (this), 1.3 projects, 1.4 chats and messages.
+//   1.1 skeleton, 1.3 projects, 1.4 chats and messages.
 
 class Locobrain
 {
@@ -61,4 +61,41 @@ class Locobrain
     //   {"ok": true, "conversations": [{"id", "title", "preview",
     //    "createdAt", "updatedAt"}, …]}
     SLOT(QString listConversations(QString projectId))
+
+    // ── Chats (1.4) ───────────────────────────────────────────────────────────
+    // A message, as these SLOTs return it:
+    //   {"id", "role" ("user" | "assistant"), "content", "model" (or null),
+    //    "status" ("complete" | "streaming" | "stopped" | "error"),
+    //    "error" (or null), "createdAt" (ms)}
+
+    // A new, untitled chat (its first message titles it):
+    //   {"ok": true, "conversation": {"id", "projectId", "title", …}}
+    SLOT(QString createConversation(QString projectId))
+    SLOT(QString renameConversation(QString id, QString title))
+    // Deletes the chat and its messages: {"ok": true}.
+    SLOT(QString deleteConversation(QString id))
+
+    // A chat and its latest messages, oldest first:
+    //   {"ok": true, "conversation": {…}, "messages": [message, …]}
+    SLOT(QString listMessages(QString conversationId))
+
+    // One turn. The backend stores the question and an empty "streaming"
+    // answer, and returns what to send to the model (system text, the history
+    // that fits, the question):
+    //   {"ok": true, "userMessage": message, "assistantMessage": message,
+    //    "prompt": [{"role", "content"}, …], "conversation": {…} (its title
+    //    is set by the first message)}
+    // The view runs the job in AI Gateway (src/qml/GatewayClient.qml) and
+    // reports the answer back with saveReply. Refused while the chat already
+    // has an answer streaming.
+    SLOT(QString startTurn(QString conversationId, QString text, QString model))
+
+    // Replaces the chat's last answer (failed, stopped or complete) with a
+    // fresh "streaming" one to the same question. Same answer as startTurn.
+    SLOT(QString retryTurn(QString assistantMessageId, QString model))
+
+    // Saves an answer as it streams ("streaming") and when it ends
+    // ("complete", "stopped" or "error" with `error`). `model` is the model
+    // that answered ("" keeps what was recorded): {"ok": true}.
+    SLOT(QString saveReply(QString messageId, QString content, QString status, QString model, QString error))
 }

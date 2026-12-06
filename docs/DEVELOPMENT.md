@@ -108,6 +108,8 @@ Every method takes and returns JSON text.
 4. Poll on each `jobUpdate` for our `watchId`, plus every ~400 ms while a job runs (AI Gateway's own view does both).
 5. **Stop** = `cancel(jobId)`; the job ends as `cancelled`.
 
+**What LocoBrain does (1.4, `src/qml/GatewayClient.qml`):** polls `job(jobId)` every 400 ms and on each `jobUpdate` for its `watchId`, like AI Gateway's own view. It reads the whole text each time (local answers are short); switch to `jobDelta` if long answers ever make polling heavy. Stop sends `cancel` and ends the answer at once with what arrived. Two polls can cross, so text never goes backwards; after 8 failed polls in a row the answer ends as an error ("Lost contact with AI Gateway").
+
 ### Models
 `models()` → `[{id, name, connectorName, privacy, privacyRank, privacyNote?}]`; `modelsChanged` fires when the list changes. `settings().defaultModel` is the user's default.
 
@@ -161,35 +163,32 @@ Rules:
 
 ## 5. Backend ↔ view contract
 
-`src/locobrain.rep` (Qt Remote Objects). Structured data crosses as JSON text, like Forumer and DhunTwin.
+`src/locobrain.rep` (Qt Remote Objects); its comments are the reference. Structured data crosses as JSON text, like Forumer and DhunTwin. Every SLOT returns `{"ok": true, …}` or `{"ok": false, "error": "…"}`, with errors written for the user.
 
 **Properties**
 | Property | Content |
 |---|---|
-| `gatewayStatus` | JSON: `{state: installed/no_provider/ready/missing, provider, error}` |
-| `models` | JSON list of available models |
-| `projects` | JSON list: id, name, updated_at |
-| `currentProjectId`, `currentConversationId` | ids |
-| `conversations` | JSON list for the current project |
-| `messages` | JSON list for the current conversation (paged) |
-| `generating` | bool |
+| `appVersion`, `ready`, `status`, `dataPath` | Startup state and where the database is |
+| `projectsJson` | Every project, most recently active first (with `chatCount`) |
 
-**Slots (view → backend)**
+**Slots**
 | Slot | Does |
 |---|---|
-| `createProject(name)`, `renameProject(id, name)`, `deleteProject(id)` | Project CRUD |
-| `setProjectInstructions(id, text)`, `setProjectModel(id, model)` | Project settings |
-| `openProject(id)`, `newConversation()`, `openConversation(id)`, `renameConversation(id, title)`, `deleteConversation(id)` | Navigation and CRUD |
-| `sendMessage(text)`, `stopGeneration()`, `retryLast()` | Chat |
-| `setDefaultModel(model)`, `refreshGateway()` | Settings |
-| `loadOlderMessages()` | Paging |
+| `hello()` | Startup check |
+| `createProject`, `renameProject`, `setProjectInstructions`, `setProjectModel`, `deleteProject` | Projects (1.3) |
+| `listConversations(projectId)`, `createConversation(projectId)`, `renameConversation`, `deleteConversation` | Chats (1.4) |
+| `listMessages(conversationId)` | A chat and its latest 200 messages |
+| `startTurn(conversationId, text, model)` | Stores the question and an empty `streaming` answer; returns the prompt to send |
+| `retryTurn(assistantMessageId, model)` | Replaces the chat's last answer with a fresh `streaming` one; returns the prompt |
+| `saveReply(messageId, content, status, model, error)` | Saves an answer while it streams and when it ends |
 
-**Signals (backend → view)**
-| Signal | When |
-|---|---|
-| `chunkReceived(messageId, text)` | Each streamed piece |
-| `messageFinished(messageId, status)` | complete / stopped / error |
-| `notice(level, text)` | Errors and info for a toast |
+**How a turn flows**
+1. The view calls `startTurn`. The backend (`locobrain_core::start_turn`) stores the question and a placeholder answer and assembles the prompt: system text, project instructions, the history that fits.
+2. The view's `GatewayClient.qml` sends the prompt to AI Gateway with `minPrivacy: "local"` and shows the answer as it arrives.
+3. The view calls `saveReply(…, "streaming")` at most every 1.5 s, then once with `complete`, `stopped` or `error`.
+4. If LocoBrain quits mid-answer, `recover_interrupted()` marks it `stopped` at the next start.
+
+There are no SIGNALs: QtRO only delivers a signal to replicas connected when it fires, so state is read with PROPs and SLOT answers.
 
 ---
 
@@ -225,7 +224,7 @@ Layout: sidebar (projects, chats nested under the open project, gateway status c
 Later phases add tabs to a project: **Memory**, **Sources**, **Connections**. Don't show them until they work.
 
 ### Rules
-- **Markdown in answers, safely:** render a sanitised subset; never load remote images or HTML (same approach as Forumer's `markdown.js`).
+- **Markdown in answers, safely (1.6):** render a sanitised subset; never load remote images or HTML (same approach as Forumer's `markdown.js`). Until then answers are plain, selectable text: Qt's built-in `MarkdownText` would fetch a remote image URL in an answer.
 - **Code blocks** with a copy button.
 - **Streaming must stay smooth:** append text to the last message only; don't rebuild the list per chunk.
 - Keyboard: Ctrl/⌘+N new chat, Ctrl/⌘+K switch project, Esc stops generation.
@@ -240,34 +239,32 @@ Planned; create as each milestone needs it.
 
 ```
 locobrain/
-├── flake.nix, flake.lock, metadata.json     Logos module build (logos-module-builder, pinned)
+├── flake.nix, flake.lock, metadata.json     Logos module build (logos-module-builder 0.3.2, pinned)
 ├── CMakeLists.txt
-├── assets/icon.png
+├── icons/icon.png
 ├── README.md                    product design (V1)
 ├── docs/
 │   └── DEVELOPMENT.md           this guide
 ├── src/
 │   ├── locobrain.rep            backend ↔ view contract
 │   ├── locobrain_backend.{h,cpp}
-│   └── qml/
-│       ├── Main.qml
-│       ├── ChatStore.qml
-│       ├── GatewayClient.qml    the Model client (only code that talks to models)
+│   └── qml/                     flat folder: the builder's generated qmldir covers it
+│       ├── Main.qml             app shell, dialogs
+│       ├── Store.qml            view-side data layer: backend calls, navigation, chats, answers
+│       ├── GatewayClient.qml    the Model client (the only code that talks to models)
 │       ├── Theme.qml            design tokens (§6)
-│       ├── Sidebar.qml, WelcomePage.qml, ProjectPage.qml, SettingsPage.qml
+│       ├── Sidebar.qml, WelcomePage.qml, ProjectPage.qml, ChatPage.qml, SettingsPage.qml
+│       ├── MessageItem.qml, Composer.qml, LogoMark.qml
 │       ├── PillButton.qml, ModelPicker.qml, Toast.qml
-│       ├── TextPromptDialog.qml, ConfirmDialog.qml
-│       └── (1.4) ChatPage.qml, MessageBubble.qml, Composer.qml, markdown.js
-│   (flat folder: the builder's generated qmldir covers src/qml)
-├── lib/locobrain_core/          C++20, SQLite, nlohmann/json; no Qt
-│   ├── include/locobrain_core/  db, migrations, project_store, chat_store, prompt, gateway_types
+│       └── TextPromptDialog.qml, ConfirmDialog.qml
+├── lib/locobrain_core/          C++20 + SQLite; no Qt
+│   ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info
 │   ├── src/
 │   └── tests/
-├── scripts/
-│   ├── test-core.sh             build and run locobrain_core tests
-│   └── dev-instance.sh          run with an isolated LOGOS_USER_DIR
-└── .github/workflows/ci.yml     core tests + module build (Linux, macOS)
+└── scripts/
+    └── test-core.sh             build and run locobrain_core tests
 ```
+
 
 ---
 
@@ -280,8 +277,8 @@ Each milestone ends with something runnable. Don't start the next until the curr
 | **1.0** ✅ | **Gateway spike** | Section 3 questions answered and written here; a chat call made from `logoscore` returns streamed text from a local Ollama model. |
 | **1.1** ✅ | **Module skeleton** | `nix build` succeeds; `nix run` opens an empty LocoBrain view in Basecamp; logs show `[locobrain]` startup. |
 | **1.2** ✅ | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
-| **1.3** (written, testing) | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
-| **1.4** | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
+| **1.3** ✅ | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
+| **1.4** (written, testing) | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
 | **1.5** | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
 | **1.6** | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
 | **1.7** | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
@@ -348,6 +345,14 @@ Then install AI Gateway in Basecamp and point it at Ollama.
 
 Never run two instances on the same data folder.
 
+**Testing chat (1.4).** Under `nix run` the chat screen shows "AI Gateway isn't running" and won't send: correct there. To chat, build the package and install it in Basecamp next to AI Gateway:
+```bash
+nix build .#lgx-portable -L     # → result/*.lgx
+```
+Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama must be running with a model pulled (`ollama pull qwen2.5:0.5b`) and connected in AI Gateway → Connectors.
+
+**What was checked before hand-off (1.4):** `locobrain_core` tests (g++ with address and undefined-behaviour sanitizers, and clang); the backend compiled against Qt 6.4 + QtRemoteObjects with the real `logos_ui_plugin_context.h` and run through every SLOT in a smoke test (sanitizers on); every QML file through `qmllint`; and the real QML driven offscreen against a fake backend and a fake AI Gateway that streams: send, stream, save, stop, retry, error, blocked, new/empty chats.
+
 **`nix run` is not your Basecamp.** It starts a standalone Logos host with its own session folder (`~/Library/Application Support/Logos/LogosStandalone` on macOS) and only LocoBrain loaded, so **AI Gateway isn't there**: the gateway row shows "Not found", which is correct. Use `nix run` for UI and storage work; to test chat, install the built package into Basecamp itself (`nix build .#lgx-portable`, then install the `.lgx`), where AI Gateway is installed. Its data then lives under `…/Logos/LogosBasecamp/module_data/locobrain/`.
 
 ---
@@ -373,6 +378,13 @@ Never run two instances on the same data folder.
 | 2026-12-06 | UI built from QtQuick primitives (Rectangle/TextInput/TextEdit) plus Popup/ScrollBar from QtQuick.Controls, not styled Controls | Basecamp 0.4.1 limits apps to a set list of Qt modules and the native macOS style rejects customised backgrounds; AI Gateway's view uses the same set |
 | 2026-12-06 | QML checked with `qmllint` and rendered offscreen against a fake backend (PySide6) before every hand-off | Catches binding/scope bugs before a Nix build |
 | 2026-12-06 | **UI design approved**: light theme, black pill buttons, green accent, details panel (see section 6) | Matches the reference style Bristin chose |
+| 2026-12-06 | Turns live in the core (`start_turn`, `retry_turn` in `turns.h`), not the backend | Tested without Qt; the backend only converts to JSON |
+| 2026-12-06 | One answer at a time across all chats; other chats show why they can't send | AI Gateway runs one local model; two answers would only queue and confuse |
+| 2026-12-06 | A streaming answer is saved every 1.5 s and when it ends | Bounded writes; a crash loses at most 1.5 s, and the answer comes back as `stopped` |
+| 2026-12-06 | Chat model: the project's, else AI Gateway's default if it is local, else the first local model | Works with no setup; never picks a remote model |
+| 2026-12-06 | A chat made with New chat and left empty and unnamed is deleted when you leave it; other empty chats are kept | No pile of empty "New chat" entries; never deletes something the user named |
+| 2026-12-06 | Answers shown as plain text until 1.6 | Qt's `MarkdownText` loads remote images |
+| 2026-12-06 | Composer is a plain `TextEdit` in a `Flickable`, not a styled `TextArea` | Same reason as the rest of the UI: Basecamp's macOS style ignores custom backgrounds |
 | 2026-12-06 | Phase 1 stores data unencrypted (0600 file), encryption arrives in Phase 2 | Key-management choice belongs with the memory work; schema and storage sit behind one interface so the switch is contained |
 
 ---
@@ -383,7 +395,7 @@ Never run two instances on the same data folder.
 |---|---|---|
 | AI Gateway method names, streaming, model list, cancel, errors | 1.0 | Answered (section 3) |
 | Does AI Gateway expose embeddings? | Phase 2 | No (core 0.1.10); use Ollama directly |
-| Default chat model for typical laptops | 1.4 | Open |
+| Default chat model for typical laptops | 1.4 | Dev uses `qwen2.5:0.5b`; LocoBrain uses whatever local model the project or AI Gateway picks (decisions log). A recommendation for users goes in the 1.5 setup screen |
 | Encryption key: passphrase, OS keychain or Keycard? | Phase 2 | Open |
 | Memory capture: automatic with review vs explicit save | Phase 2 | Leaning automatic with review |
 | Can a Basecamp module run in the background and open a socket/port? | Phase 3 | Open |

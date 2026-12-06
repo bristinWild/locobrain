@@ -6,14 +6,15 @@ Rectangle {
     id: btn
     property string text: ""
     property string kind: "secondary"
-    property string icon: ""            // "plus" or ""
+    property string icon: ""            // "plus", "stop", "send" or ""
     property bool small: false
+    property bool tiny: false           // the 28 px action buttons under an answer
     property var theme
     signal clicked()
 
     readonly property bool primary: kind === "primary"
-    implicitHeight: small ? 32 : 40
-    implicitWidth: row.implicitWidth + (small ? 24 : 32)
+    implicitHeight: tiny ? 28 : small ? 32 : 40
+    implicitWidth: row.implicitWidth + (tiny ? 20 : small ? 24 : 32)
     radius: height / 2
     opacity: enabled ? 1 : 0.45
     color: primary ? (mouse.containsMouse ? "#2A2A2A" : theme.text)
@@ -31,6 +32,20 @@ Rectangle {
         id: row
         anchors.centerIn: parent
         spacing: 8
+        Rectangle {
+            visible: btn.icon === "stop"
+            width: 10; height: 10; radius: 2
+            color: btn.primary ? "#FFFFFF" : btn.theme.text
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        Text {
+            visible: btn.icon === "send"
+            text: "↑"
+            font.pixelSize: 15
+            font.weight: Font.DemiBold
+            color: btn.primary ? "#FFFFFF" : btn.theme.text
+            anchors.verticalCenter: parent.verticalCenter
+        }
         Text {
             visible: btn.icon === "plus"
             text: "+"
@@ -42,7 +57,7 @@ Rectangle {
         Text {
             text: btn.text
             font.family: btn.theme.font
-            font.pixelSize: btn.small ? 13 : 14
+            font.pixelSize: btn.tiny ? 12 : btn.small ? 13 : 14
             font.weight: Font.Medium
             color: btn.primary ? "#FFFFFF" : (btn.kind === "danger" ? btn.theme.danger : btn.theme.text)
             anchors.verticalCenter: parent.verticalCenter

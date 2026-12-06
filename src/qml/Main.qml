@@ -1,6 +1,6 @@
 // LocoBrain: app shell (approved design, docs/DEVELOPMENT.md §6).
 //
-// Sidebar on the left; Welcome, Project or Settings on the right. All data
+// Sidebar on the left; Welcome, Project, Chat or Settings on the right. All data
 // flows through Store.qml; the backend is LocoBrain's C++ replica
 // (src/locobrain.rep), reached with logos.module("locobrain").
 
@@ -63,6 +63,20 @@ Item {
                 onRenameRequested: renameDialog.openWith(appStore.currentProject ? appStore.currentProject.name : "")
                 onDeleteRequested: deleteDialog.open()
             }
+            ChatPage {
+                anchors.fill: parent
+                visible: appStore.page === "chat" && !!appStore.conversation
+                store: appStore; theme: appTheme
+                onRenameRequested: renameChatDialog.openWith(appStore.conversation ? appStore.conversation.title : "")
+                onDeleteRequested: deleteChatDialog.open()
+                onCopyRequested: function (text) {
+                    clipboard.text = text
+                    clipboard.selectAll()
+                    clipboard.copy()
+                    clipboard.text = ""
+                    toast.show("Copied to clipboard", false)
+                }
+            }
             SettingsPage {
                 anchors.fill: parent
                 visible: appStore.page === "settings"
@@ -120,6 +134,31 @@ Item {
             if (!appStore.currentProject) { renameDialog.close(); return }
             appStore.renameProject(appStore.currentProject.id, text, function (ok, err) { if (ok) renameDialog.close(); else renameDialog.error = err })
         }
+    }
+
+    // QML has no clipboard API: copy through an invisible TextEdit.
+    TextEdit { id: clipboard; visible: false; textFormat: TextEdit.PlainText }
+
+    TextPromptDialog {
+        id: renameChatDialog
+        theme: appTheme
+        title: "Rename chat"
+        label: "Chat name"
+        confirmText: "Rename"
+        maxLength: 120
+        onSubmitted: function (text) {
+            if (!appStore.conversation) { renameChatDialog.close(); return }
+            appStore.renameChat(appStore.conversation.id, text, function (ok, err) { if (ok) renameChatDialog.close(); else renameChatDialog.error = err })
+        }
+    }
+
+    ConfirmDialog {
+        id: deleteChatDialog
+        theme: appTheme
+        title: appStore.conversation && appStore.conversation.title ? "Delete “" + appStore.conversation.title + "”?" : "Delete this chat?"
+        message: "This deletes the chat and its messages from this device. It can't be undone."
+        confirmText: "Delete chat"
+        onConfirmed: if (appStore.conversation) appStore.deleteChat(appStore.conversation.id)
     }
 
     ConfirmDialog {

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // Pill that shows the project's model and opens a list of local models.
 import QtQuick
 import QtQuick.Controls
@@ -8,7 +9,8 @@ Rectangle {
     property var theme
     property var models: []          // [{id, name, connectorName}]
     property string current: ""      // "" = default
-    property string defaultLabel: "Use default"
+    property string defaultLabel: "Use default"     // shown on the pill when current is ""
+    property string menuDefaultLabel: defaultLabel  // the "" entry in the list
     signal chosen(string modelId)
 
     readonly property bool hasModels: models.length > 0
@@ -25,8 +27,8 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             text: picker.current ? picker.current : picker.defaultLabel
-            font.family: picker.current ? picker.theme.mono : picker.theme.font
-            font.pixelSize: 13
+            font.family: picker.current || picker.defaultLabel.indexOf(":") > 0 ? picker.theme.mono : picker.theme.font
+            font.pixelSize: picker.current || picker.defaultLabel.indexOf(":") > 0 ? 12 : 13
             color: picker.theme.text
             elide: Text.ElideRight
         }
@@ -48,7 +50,7 @@ Rectangle {
         contentItem: Column {
             spacing: 2
             Repeater {
-                model: [{ id: "", name: picker.defaultLabel, connectorName: "" }].concat(picker.models)
+                model: [{ id: "", name: picker.menuDefaultLabel, connectorName: "" }].concat(picker.models)
                 delegate: Rectangle {
                     id: opt
                     required property var modelData

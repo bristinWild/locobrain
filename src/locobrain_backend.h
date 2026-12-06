@@ -38,6 +38,13 @@ public:
   QString setProjectModel(QString id, QString model) override;
   QString deleteProject(QString id) override;
   QString listConversations(QString projectId) override;
+  QString createConversation(QString projectId) override;
+  QString renameConversation(QString id, QString title) override;
+  QString deleteConversation(QString id) override;
+  QString listMessages(QString conversationId) override;
+  QString startTurn(QString conversationId, QString text, QString model) override;
+  QString retryTurn(QString assistantMessageId, QString model) override;
+  QString saveReply(QString messageId, QString content, QString status, QString model, QString error) override;
 
 protected:
   // Fired once the plugin context is wired: opens and migrates the database.

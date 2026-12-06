@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // Left sidebar (approved design): logo, New chat, projects, gateway status, Settings.
 import QtQuick
 import QtQuick.Controls
@@ -22,19 +23,17 @@ Rectangle {
         RowLayout {
             Layout.leftMargin: 6
             spacing: 10
-            Rectangle {
-                width: 30; height: 30; radius: 9; color: side.theme.text
-                Text { anchors.centerIn: parent; text: "+"; color: side.theme.accent; font.pixelSize: 18; font.bold: true }
-            }
+            LogoMark { theme: side.theme; size: 30 }
             Text { text: "LocoBrain"; color: side.theme.text; font.family: side.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
         }
 
-        // Chats arrive in milestone 1.4; until then New chat is shown but off.
+        // A new chat in the open project.
         PillButton {
             Layout.fillWidth: true
             theme: side.theme
             text: "New chat"; icon: "plus"
-            enabled: false
+            enabled: side.store.ready && !!side.store.currentProject
+            onClicked: side.store.newChat()
         }
 
         // Projects header
@@ -63,10 +62,18 @@ Rectangle {
             model: side.store.projects
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-            delegate: Rectangle {
+            delegate: Column {
+              id: entry
+              required property var modelData
+              readonly property bool open: side.store.selectedProjectId === modelData.id && (side.store.page === "project" || side.store.page === "chat")
+              width: list.width
+              spacing: 2
+
+              Rectangle {
                 id: item
-                required property var modelData
-                readonly property bool selected: side.store.page === "project" && side.store.selectedProjectId === modelData.id
+                readonly property var modelData: entry.modelData
+                // The project row is highlighted on its own page; in a chat the chat is.
+                readonly property bool selected: entry.open && side.store.page === "project"
                 width: list.width
                 height: 38
                 radius: side.theme.radiusItem
@@ -89,11 +96,47 @@ Rectangle {
                         elide: Text.ElideRight
                         color: side.theme.text
                         font.family: side.theme.font; font.pixelSize: 14
-                        font.weight: item.selected ? Font.Medium : Font.Normal
+                        font.weight: entry.open ? Font.Medium : Font.Normal
                     }
                     Text { text: item.modelData.chatCount || ""; color: side.theme.textSecondary; font.pixelSize: 12 }
                 }
                 MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: side.store.openProject(item.modelData.id) }
+              }
+
+              // The open project's chats (the 8 most recent; the project page lists all).
+              Repeater {
+                model: entry.open ? side.store.conversations.slice(0, 8) : []
+                delegate: Rectangle {
+                    id: chatRow
+                    required property var modelData
+                    readonly property bool selected: side.store.page === "chat" && !!side.store.conversation && side.store.conversation.id === modelData.id
+                    x: 22
+                    width: list.width - 22
+                    height: 32
+                    radius: side.theme.radiusItem
+                    color: selected ? side.theme.surface : (chatMouse.containsMouse ? side.theme.hover : "transparent")
+                    border.width: selected ? 1 : 0
+                    border.color: side.theme.border
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: modelData.title || "New chat"
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 12; width: parent.width - 20
+                        text: chatRow.modelData.title || "New chat"
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: chatRow.selected ? side.theme.text : "#5C5C5C"
+                        font.family: side.theme.font; font.pixelSize: 13
+                    }
+                    Rectangle {
+                        // writing an answer
+                        visible: side.store.streamingConversationId === chatRow.modelData.id
+                        anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                        width: 6; height: 6; radius: 3; color: side.theme.accent
+                    }
+                    MouseArea { id: chatMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: side.store.openChat(chatRow.modelData.id) }
+                }
+              }
             }
 
             Text {

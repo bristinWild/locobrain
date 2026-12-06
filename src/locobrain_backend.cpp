@@ -1,6 +1,7 @@
 #include "locobrain_backend.h"
 
 #include <exception>
+#include <optional>
 #include <iostream>
 
 #include <QDir>
@@ -12,6 +13,7 @@
 
 #include "locobrain_core/info.h"
 #include "locobrain_core/store.h"
+#include "locobrain_core/turns.h"
 
 #ifndef LOCOBRAIN_VERSION
 #define LOCOBRAIN_VERSION "dev"
@@ -36,6 +38,42 @@ QJsonObject projectJson(const locobrain_core::Project& p) {
       {QStringLiteral("createdAt"), static_cast<double>(p.created_at)},
       {QStringLiteral("updatedAt"), static_cast<double>(p.updated_at)},
       {QStringLiteral("chatCount"), p.conversation_count},
+  };
+}
+
+QJsonValue nullable(const std::optional<std::string>& v) { return v ? QJsonValue(q(*v)) : QJsonValue(); }
+
+QJsonObject conversationJson(const locobrain_core::Conversation& c) {
+  return QJsonObject{
+      {QStringLiteral("id"), q(c.id)},
+      {QStringLiteral("projectId"), q(c.project_id)},
+      {QStringLiteral("title"), q(c.title)},
+      {QStringLiteral("preview"), q(c.preview)},
+      {QStringLiteral("createdAt"), static_cast<double>(c.created_at)},
+      {QStringLiteral("updatedAt"), static_cast<double>(c.updated_at)},
+  };
+}
+
+QJsonObject messageJson(const locobrain_core::Message& m) {
+  return QJsonObject{
+      {QStringLiteral("id"), q(m.id)},
+      {QStringLiteral("role"), q(m.role)},
+      {QStringLiteral("content"), q(m.content)},
+      {QStringLiteral("model"), nullable(m.model)},
+      {QStringLiteral("status"), q(m.status)},
+      {QStringLiteral("error"), nullable(m.error)},
+      {QStringLiteral("createdAt"), static_cast<double>(m.created_at)},
+  };
+}
+
+QJsonObject turnJson(const locobrain_core::Turn& t) {
+  QJsonArray prompt;
+  for (const auto& m : t.prompt)
+    prompt.append(QJsonObject{{QStringLiteral("role"), q(m.role)}, {QStringLiteral("content"), q(m.content)}});
+  return QJsonObject{
+      {QStringLiteral("userMessage"), messageJson(t.user)},
+      {QStringLiteral("assistantMessage"), messageJson(t.assistant)},
+      {QStringLiteral("prompt"), prompt},
   };
 }
 
@@ -194,15 +232,85 @@ QString LocobrainBackend::deleteProject(QString id) {
 QString LocobrainBackend::listConversations(QString projectId) {
   return storeCall(store_ != nullptr, [&]() -> QString {
     QJsonArray arr;
-    for (const auto& c : store_->list_conversations(s(projectId))) {
-      arr.append(QJsonObject{
-          {QStringLiteral("id"), q(c.id)},
-          {QStringLiteral("title"), q(c.title)},
-          {QStringLiteral("preview"), q(c.preview)},
-          {QStringLiteral("createdAt"), static_cast<double>(c.created_at)},
-          {QStringLiteral("updatedAt"), static_cast<double>(c.updated_at)},
-      });
-    }
+    for (const auto& c : store_->list_conversations(s(projectId))) arr.append(conversationJson(c));
     return ok({{QStringLiteral("conversations"), arr}});
+  });
+}
+
+// ── Chats (1.4) ──────────────────────────────────────────────────────────────
+
+QString LocobrainBackend::createConversation(QString projectId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    if (!store_->get_project(s(projectId))) throw locobrain_core::StoreError("project not found");
+    const auto c = store_->create_conversation(s(projectId));
+    refreshProjects();  // chat counts
+    std::cerr << "[locobrain] chat created " << c.id << std::endl;
+    return ok({{QStringLiteral("conversation"), conversationJson(c)}});
+  });
+}
+
+QString LocobrainBackend::renameConversation(QString id, QString title) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    store_->rename_conversation(s(id), s(title));
+    return ok({{QStringLiteral("conversation"), conversationJson(*store_->get_conversation(s(id)))}});
+  });
+}
+
+QString LocobrainBackend::deleteConversation(QString id) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    store_->delete_conversation(s(id));
+    refreshProjects();
+    std::cerr << "[locobrain] chat deleted " << s(id) << std::endl;
+    return ok();
+  });
+}
+
+QString LocobrainBackend::listMessages(QString conversationId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    const auto c = store_->get_conversation(s(conversationId));
+    if (!c) throw locobrain_core::StoreError("chat not found");
+    QJsonArray arr;
+    for (const auto& m : store_->list_messages(c->id)) arr.append(messageJson(m));
+    return ok({{QStringLiteral("conversation"), conversationJson(*c)}, {QStringLiteral("messages"), arr}});
+  });
+}
+
+QString LocobrainBackend::startTurn(QString conversationId, QString text, QString model) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    const auto t = locobrain_core::start_turn(*store_, s(conversationId), s(text), s(model));
+    refreshProjects();  // activity order
+    std::cerr << "[locobrain] turn started in chat " << s(conversationId) << ": " << t.prompt.size()
+              << " message(s) to the model" << std::endl;
+    auto o = turnJson(t);
+    o.insert(QStringLiteral("conversation"), conversationJson(*store_->get_conversation(s(conversationId))));
+    return ok(o);
+  });
+}
+
+QString LocobrainBackend::retryTurn(QString assistantMessageId, QString model) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    const auto t = locobrain_core::retry_turn(*store_, s(assistantMessageId), s(model));
+    refreshProjects();
+    std::cerr << "[locobrain] turn retried in chat " << t.assistant.conversation_id << std::endl;
+    auto o = turnJson(t);
+    o.insert(QStringLiteral("conversation"), conversationJson(*store_->get_conversation(t.assistant.conversation_id)));
+    return ok(o);
+  });
+}
+
+QString LocobrainBackend::saveReply(QString messageId, QString content, QString status, QString model,
+                                    QString error) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    const auto m = store_->get_message(s(messageId));
+    if (!m || m->role != "assistant") throw locobrain_core::StoreError("answer not found");
+    std::optional<std::string> err;
+    if (!error.isEmpty()) err = s(error);
+    std::optional<std::string> mod;
+    if (!model.trimmed().isEmpty()) mod = s(model.trimmed());
+    store_->update_message(m->id, s(content), s(status), err, mod);
+    if (status != QLatin1String("streaming"))
+      std::cerr << "[locobrain] answer " << m->id << " " << s(status) << ", " << content.size() << " chars"
+                << std::endl;
+    return ok();
   });
 }
