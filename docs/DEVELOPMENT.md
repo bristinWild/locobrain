@@ -308,7 +308,7 @@ Each milestone ends with something runnable. Don't start the next until the curr
 | **1.3** ✅ | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
 | **1.4** ✅ | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
 | **1.5** ✅ | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
-| **1.6** (written, testing) | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
+| **1.6** ✅ | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
 | **1.7** | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
 
 **Phase 1 is done** when someone who isn't us installs LocoBrain from the catalog, follows the setup screen, and has a saved multi-turn chat with a local model.
@@ -378,6 +378,8 @@ Never run two instances on the same data folder.
 nix build .#lgx-portable -L     # → result/*.lgx
 ```
 Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama must be running with a model pulled (`ollama pull qwen2.5:0.5b`) and connected in AI Gateway → Connectors.
+
+**1.6 verified in Basecamp 0.4.1 (2026-12-06):** formatted answers with code blocks and Copy, dark theme kept after a restart, ⌘N and Esc, bundled fonts.
 
 **1.5 verified in Basecamp 0.4.1 (2026-12-06):** LocoBrain alone reaches AI Gateway (dependency), ready without opening AI Gateway's app; Ollama stopped gives "Couldn't reach the model runtime…" with *Connection refused* under it; chat works again once Ollama is back.
 
