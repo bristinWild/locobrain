@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Builds and runs the backend tests (tests/backend): the AI Gateway client
+# against a fake gateway, and the data-folder move. Qt 6, CMake and SQLite
+# come from nixpkgs; LOCOBRAIN_NO_NIX=1 uses the system's instead.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+run() {
+  set -euo pipefail
+  rm -rf build/backend-tests
+  cmake -S tests/backend -B build/backend-tests -DCMAKE_BUILD_TYPE=Debug >/dev/null
+  cmake --build build/backend-tests -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  QT_QPA_PLATFORM=offscreen build/backend-tests/gateway_test
+  QT_QPA_PLATFORM=offscreen build/backend-tests/data_location_test
+}
+if [ "${LOCOBRAIN_NO_NIX:-}" = "1" ]; then
+  run
+else
+  export -f run
+  nix shell nixpkgs#cmake nixpkgs#qt6.qtbase nixpkgs#sqlite.dev nixpkgs#sqlite.out nixpkgs#pkg-config \
+    --command bash -c 'set -euo pipefail; export CMAKE_PREFIX_PATH="$(nix build --no-link --print-out-paths nixpkgs#qt6.qtbase):$(nix build --no-link --print-out-paths nixpkgs#sqlite.dev):$(nix build --no-link --print-out-paths nixpkgs#sqlite.out)"; run'
+fi

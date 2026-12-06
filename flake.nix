@@ -2,13 +2,14 @@
   description = "LocoBrain - Logos ui_qml module (C++ backend + QML view): a private assistant with project memory";
 
   inputs = {
-    # The 0.3 builder generation: what Basecamp 0.4 loads (same pin as Forumer 0.3.0).
-    logos-module-builder.url = "github:logos-co/logos-module-builder/0.3.2";
+    # 0.4.0: the first builder with "backend": "module" (LocoBrain 0.1.3+, see
+    # docs/DEVELOPMENT.md, section 9). Basecamp 0.4.1 runs module backends.
+    logos-module-builder.url = "github:logos-co/logos-module-builder/0.4.0";
 
-    # No module inputs: LocoBrain has no build-time dependencies.
-    # AI Gateway (ai_gateway_core) is called at runtime through
-    # logos.callModuleAsync, and its absence is handled in the UI
-    # (see docs/DEVELOPMENT.md, section 3).
+    # No module inputs. AI Gateway (ai_gateway_core) is a dependency, but its
+    # source isn't published: its contract is vendored in
+    # contracts/ai_gateway_core.lidl (metadata.json, dependency_overrides),
+    # which is all the builder needs to generate the typed wrapper.
   };
 
   outputs = inputs@{ logos-module-builder, ... }:

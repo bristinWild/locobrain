@@ -1,12 +1,13 @@
 {
   "name": "locobrain",
   "display_name": "LocoBrain",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "ui_qml",
   "interface": "universal",
   "category": "productivity",
   "description": "A private assistant that knows your stuff. Organise work into projects and chat with local AI models through AI Gateway. Everything stays on this device.",
   "main": "locobrain_plugin",
+  "backend": "module",
   "icon": "icons/icon.png",
   "view": "qml/Main.qml",
   "dependencies": [

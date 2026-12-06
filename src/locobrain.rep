@@ -1,8 +1,9 @@
 // LocoBrain backend <-> view contract (Qt Remote Objects).
 //
-// The C++ backend (LocobrainBackend, src/locobrain_backend.*) runs in its own
-// ui-host process and is the source; the QML view holds a replica. repc
-// generates LocobrainSimpleSource from this file.
+// The C++ backend (LocobrainBackend, src/locobrain_backend.*) runs as the core
+// module locobrain_backend ("backend": "module", 1.7) and is the source; the
+// QML view holds a replica and has no other route into Logos. repc generates
+// LocobrainSimpleSource from this file.
 //
 // Conventions:
 //   - Structured data crosses as JSON text.
@@ -12,7 +13,8 @@
 //     view that connects late would miss it.
 //
 // Grows milestone by milestone (docs/DEVELOPMENT.md, section 5):
-//   1.1 skeleton, 1.3 projects, 1.4 chats and messages.
+//   1.1 skeleton, 1.3 projects, 1.4 chats and messages, 1.5 settings,
+//   1.7 AI Gateway moved into the backend (gatewayJson, streamJson).
 
 class Locobrain
 {
@@ -29,9 +31,9 @@ class Locobrain
     // went wrong. Never contains user content.
     PROP(QString status="Starting…" READONLY)
 
-    // Where LocoBrain keeps its database (Settings → Your data shows it).
-    // $LOGOS_USER_DIR/module_data/locobrain/locobrain.sqlite3, or the host's
-    // app-data folder when LOGOS_USER_DIR is not set.
+    // Where LocoBrain keeps its database (Settings → Your data shows it): the
+    // data folder the host gives the backend module (1.7; the pre-1.7 database
+    // is copied there once).
     PROP(QString dataPath="" READONLY)
 
     // First call the view makes once its replica is connected:
@@ -95,17 +97,35 @@ class Locobrain
     //   {"ok": true, "userMessage": message, "assistantMessage": message,
     //    "prompt": [{"role", "content"}, …], "conversation": {…} (its title
     //    is set by the first message)}
-    // The view runs the job in AI Gateway (src/qml/GatewayClient.qml) and
-    // reports the answer back with saveReply. Refused while the chat already
-    // has an answer streaming.
+    // The backend then runs the answer in AI Gateway and saves it as it
+    // arrives; follow it in streamJson. Refused while any answer is running.
     SLOT(QString startTurn(QString conversationId, QString text, QString model))
 
     // Replaces the chat's last answer (failed, stopped or complete) with a
     // fresh "streaming" one to the same question. Same answer as startTurn.
     SLOT(QString retryTurn(QString assistantMessageId, QString model))
 
-    // Saves an answer as it streams ("streaming") and when it ends
-    // ("complete", "stopped" or "error" with `error`). `model` is the model
-    // that answered ("" keeps what was recorded): {"ok": true}.
-    SLOT(QString saveReply(QString messageId, QString content, QString status, QString model, QString error))
+    // Stops the answer being written; what arrived is kept, as "stopped".
+    SLOT(QString stopAnswer())
+
+    // ── AI Gateway (1.7: the backend talks to it, not the view) ───────────────
+
+    // AI Gateway as LocoBrain sees it, kept current by the backend (checked
+    // every 5 s until a local model exists, then every minute, and when AI
+    // Gateway says its models changed):
+    //   {"state": "checking" | "missing" | "noModels" | "noLocal" | "ready",
+    //    "models": [{"id", "name", "connectorName"}],   local models only
+    //    "remoteCount", "connectorCount" (-1 = unknown), "gatewayDefault",
+    //    "diag": what models() last answered, for Settings}
+    PROP(QString gatewayJson="" READONLY)          // "" until the first check: treat as checking
+
+    // Checks AI Gateway now (Check again): {"ok": true}.
+    SLOT(QString checkGateway())
+
+    // The answer being written, or the last one that ended:
+    //   {"messageId", "conversationId", "content", "model",
+    //    "status": "streaming" | "complete" | "stopped" | "error", "error"}
+    // Updated as text arrives; also saved to the database (every 1.5 s while
+    // it streams, and when it ends), so listMessages() agrees with it.
+    PROP(QString streamJson="" READONLY)
 }

@@ -1,7 +1,9 @@
 // LocoBrain's view-side data layer.
 //
-// Reads the backend replica's properties, calls its SLOTs, and checks AI
-// Gateway. Screens bind to this object and never call the backend directly.
+// Reads the backend replica's properties and calls its SLOTs. Screens bind to
+// this object and never call the backend directly. Since 1.7 the backend also
+// runs AI Gateway (gatewayJson, streamJson): the view has no other route into
+// Logos.
 //
 // Every backend SLOT returns JSON: {"ok": true, ...} or {"ok": false, "error"}.
 import QtQuick
@@ -38,13 +40,12 @@ QtObject {
     // The open chat's messages. Roles: messageId, role, content, model,
     // status (complete | streaming | stopped | error), error, createdAt.
     readonly property ListModel messages: ListModel {}
-    // The one answer being written (it may be in a chat that isn't open).
-    property string streamingMessageId: ""
-    property string streamingConversationId: ""
-    readonly property bool answering: streamingMessageId !== ""
-    property double lastSaveAt: 0
-
-    readonly property GatewayClient client: GatewayClient {}
+    // The answer being written, or the last one that ended, as the backend
+    // reports it (1.7: the backend runs answers and saves them).
+    readonly property var stream: parse(backend ? backend.streamJson : "") || ({})
+    readonly property bool answering: stream.status === "streaming"
+    readonly property string streamingMessageId: answering ? String(stream.messageId || "") : ""
+    readonly property string streamingConversationId: answering ? String(stream.conversationId || "") : ""
 
     // ── AI Gateway ───────────────────────────────────────────────────────────
     // checking  first check not answered yet
@@ -52,12 +53,14 @@ QtObject {
     // noModels  AI Gateway answers but has no provider (no models at all)
     // noLocal   it has models, but none run on this device
     // ready     at least one local model
-    property string gateway: "checking"
-    property var models: []                 // local models only: [{id, name, connectorName}]
-    property int remoteModelCount: 0        // models LocoBrain won't use (not local)
-    property int connectorCount: -1         // providers set up in AI Gateway (-1 = unknown)
-    property double lastRefreshAt: 0        // last refreshModels() we asked for
-    property string gatewayDefaultModel: "" // AI Gateway's own default
+    // Kept current by the backend (1.7), which checks AI Gateway by itself.
+    readonly property var gw: parse(backend ? backend.gatewayJson : "") || ({ state: "checking", models: [] })
+    readonly property string gateway: String(gw.state || "checking")
+    readonly property var models: gw.models || []                       // local models only: [{id, name, connectorName}]
+    readonly property int remoteModelCount: gw.remoteCount || 0          // models LocoBrain won't use (not local)
+    readonly property int connectorCount: gw.connectorCount === undefined ? -1 : gw.connectorCount
+    readonly property string gatewayDefaultModel: String(gw.gatewayDefault || "")
+    readonly property string gatewayDiag: String(gw.diag || "")
     readonly property bool gatewayReady: gateway === "ready"
     readonly property string defaultModel: backend ? backend.defaultModel : ""
     readonly property string themeMode: backend ? backend.theme : "light"
@@ -126,7 +129,6 @@ QtObject {
     // Setup: shown once per session when the first check finds AI Gateway
     // not ready, and any time from the sidebar's AI Gateway card.
     property bool setupDismissed: false
-    property bool firstCheckDone: false
     function openSetup() { leaveChat(); page = "setup" }
     function finishSetup() {
         setupDismissed = true
@@ -159,14 +161,6 @@ QtObject {
             if (typeof v !== "string") return (v !== null && typeof v === "object") ? v : null
         }
         return null
-    }
-
-    // Basecamp answers for a module that isn't running with its own notice,
-    // e.g. {"error": "timeout", "method": "models", "module": "ai_gateway_core"}.
-    // That is not AI Gateway talking.
-    function isHostError(v) {
-        return v !== null && typeof v === "object" && !Array.isArray(v)
-            && typeof v.error === "string" && v.module !== undefined && v.ok === undefined
     }
 
     // Runs a backend SLOT call (a pending reply) and hands the parsed answer
@@ -227,7 +221,6 @@ QtObject {
 
     function deleteProject(id) {
         if (conversation && conversation.projectId === id) { conversation = null; messages.clear() }
-        if (answering && conversations.some(function (c) { return c.id === store.streamingConversationId })) client.stop()
         call(backend.deleteProject(id), function () {
             if (store.selectedProjectId === id) { store.selectedProjectId = ""; store.conversations = []; store.page = "home" }
             store.notice("Project deleted", false)
@@ -287,7 +280,7 @@ QtObject {
             for (let i = 0; i < list.length; i++) {
                 const f = store.messageFields(list[i])
                 // The answer being written is newer here than in the database.
-                if (f.messageId === store.streamingMessageId) f.content = store.client.text
+                if (f.messageId === store.streamingMessageId) f.content = String(store.stream.content || "")
                 store.messages.append(f)
             }
             store.page = "chat"
@@ -318,7 +311,6 @@ QtObject {
     }
 
     function deleteChat(id) {
-        if (streamingConversationId === id) client.stop()
         call(backend.deleteConversation(id), function () {
             if (store.conversation && store.conversation.id === id) {
                 store.conversation = null
@@ -330,19 +322,18 @@ QtObject {
         })
     }
 
-    // Sends a message in the open chat. done(ok) lets the composer keep the
-    // text if it couldn't be sent.
+    // Sends a message in the open chat; the backend runs the answer and
+    // reports it in streamJson. done(ok) lets the composer keep the text if
+    // it couldn't be sent.
     function send(text, done) {
         var c = conversation
         if (!ready || !c || answering || chatBlocker || !String(text).trim()) { if (done) done(false); return }
-        var model = chatModel
-        call(backend.startTurn(c.id, text, model), function (v) {
+        call(backend.startTurn(c.id, text, chatModel), function (v) {
             if (store.conversation && store.conversation.id === c.id) {
                 store.conversation = v.conversation
                 store.messages.append(store.messageFields(v.userMessage))
                 store.messages.append(store.messageFields(v.assistantMessage))
             }
-            store.runAnswer(v.assistantMessage.id, c.id, v.prompt, model)
             store.refreshConversations()
             if (done) done(true)
         }, function (err) { store.notice(err, true); if (done) done(false) })
@@ -351,167 +342,46 @@ QtObject {
     // Writes a new answer to the chat's last question, replacing the old one.
     function retry(messageId) {
         if (!ready || answering || chatBlocker) return
-        var c = conversation
-        var model = chatModel
-        call(backend.retryTurn(messageId, model), function (v) {
+        call(backend.retryTurn(messageId, chatModel), function (v) {
             var i = store.indexOfMessage(messageId)
             if (i >= 0) store.messages.set(i, store.messageFields(v.assistantMessage))
-            store.runAnswer(v.assistantMessage.id, c ? c.id : "", v.prompt, model)
         })
     }
 
-    function stop() { client.stop() }
+    function stop() { if (ready) quiet(backend.stopAnswer()) }
 
-    // Runs the answer in AI Gateway, showing it as it arrives and saving it
-    // every 1.5 s while it streams and once when it ends.
-    function runAnswer(messageId, conversationId, prompt, model) {
-        streamingMessageId = messageId
-        streamingConversationId = conversationId
-        lastSaveAt = Date.now()
-        var started = client.start(model, prompt, function (text) {
-            store.setMessage(messageId, { content: text })
-            if (Date.now() - store.lastSaveAt > 1500) {
-                store.lastSaveAt = Date.now()
-                store.quiet(store.backend.saveReply(messageId, text, "streaming", "", ""))
-            }
-        }, function (state, text, usedModel, error) {
-            var status = state === "done" ? "complete" : state === "cancelled" ? "stopped" : "error"
-            var err = status === "error" ? (error || "The model couldn't answer") : ""
-            store.setMessage(messageId, { content: text, status: status, error: err, model: usedModel || model })
-            store.streamingMessageId = ""
-            store.streamingConversationId = ""
-            store.call(store.backend.saveReply(messageId, text, status, usedModel || "", err),
-                       function () { store.refreshConversations() },
-                       function (e) { store.notice("Couldn't save the answer: " + e, true) })
-        })
-        if (!started) {
-            // Can't happen while `answering` guards send/retry; never leave a
-            // placeholder streaming forever if it does.
-            streamingMessageId = ""; streamingConversationId = ""
-            setMessage(messageId, { status: "error", error: "Another answer is still being written" })
-            quiet(backend.saveReply(messageId, "", "error", "", "Another answer is still being written"))
-        }
+    // The backend's progress on the answer being written: show it in the
+    // open chat; when it ends, refresh the chat list (previews, order).
+    onStreamChanged: {
+        var st = stream
+        if (!st.messageId) return
+        setMessage(String(st.messageId), { content: String(st.content || ""), status: String(st.status || "streaming"),
+                                           error: String(st.error || ""), model: String(st.model || "") })
+        if (st.status !== "streaming") refreshConversations()
     }
 
-    // Opens the most recent project on start, and leaves a deleted one.
-    onProjectsChanged: {
-        if (selectedProjectId && !currentProject) { selectedProjectId = ""; conversations = []; if (page === "project" || page === "chat") page = "home" }
-        if (!selectedProjectId && page === "home" && projects.length) openProject(projects[0].id)
-    }
-
-    // ── AI Gateway ───────────────────────────────────────────────────────────
-    // Calls ai_gateway_core directly, as AI Gateway's own view does. Only a
-    // JSON answer counts; LocoBrain lists LOCAL models only (privacy "local"),
-    // and every chat asks for minPrivacy "local" (docs/DEVELOPMENT.md §3).
-    // Calls AI Gateway's core; done(answer) gets "" if the call throws.
-    function gatewayCall(method, args, done) {
-        if (typeof logos === "undefined" || !logos) { Qt.callLater(function () { done("") }); return }
-        if (typeof logos.callModuleAsync === "function") {
-            try { logos.callModuleAsync("ai_gateway_core", method, args, done, 8000) }
-            catch (e) { Qt.callLater(function () { done("") }) }
-        } else {
-            try { const r = logos.callModule("ai_gateway_core", method, args); Qt.callLater(function () { done(r) }) }
-            catch (e2) { Qt.callLater(function () { done("") }) }
-        }
-    }
-
-    // If models() never answers, don't stay "Checking…" for good.
-    readonly property Timer checkWatchdog: Timer {
-        interval: 10000
-        onTriggered: if (store.checkInFlight) {
-            store.checkInFlight = false
-            store.gatewayDiag = "no answer within 10 s"
-            store.applyGatewayState("missing", [], 0)
-        }
-    }
-
-    // Re-check on its own: every 5 s until AI Gateway is ready (so opening
-    // AI Gateway or adding Ollama is picked up without a click), then every
-    // minute, and whenever AI Gateway says its models changed.
-    readonly property Timer recheck: Timer {
-        interval: store.gatewayReady ? 60000 : 5000
-        repeat: true
-        running: store.firstCheckDone
-        onTriggered: store.checkGateway(false)
-    }
-    property Connections gatewayEvents: Connections {
-        target: (typeof logos !== "undefined") ? logos : null
-        ignoreUnknownSignals: true
-        function onModuleEventReceived(module, event, data) {
-            if (module === "ai_gateway_core" && event === "modelsChanged") store.checkGateway(false)
-        }
-    }
-
-    // What AI Gateway last answered to models(), for Settings: helps tell
-    // "not installed" from "installed, no providers" from "answered oddly".
-    property string gatewayDiag: ""
-    function describeAnswer(r) {
-        if (r === undefined || r === null || r === "") return "no answer"
-        var t = typeof r === "object" ? JSON.stringify(r) : String(r)
-        return (typeof r) + ": " + (t.length > 160 ? t.substring(0, 160) + "…" : t)
-    }
-
+    // The first project can open before the backend is ready: load its chats
+    // once it is.
     onReadyChanged: if (ready && selectedProjectId) refreshConversations()
 
-    property bool checkInFlight: false
-    // manual: a button press, shows "Checking…" while it runs. Background
-    // checks change nothing on screen until the answer differs.
-    function checkGateway(manual) {
-        if (checkInFlight) return
-        checkInFlight = true
-        if (manual) gateway = "checking"
-        checkWatchdog.restart()
-        gatewayCall("settings", [], function (r) {
-            var v = store.parse(r)
-            store.gatewayDefaultModel = v && v.defaultModel ? String(v.defaultModel) : ""
-        })
-        gatewayCall("models", [], function (r) {
-            if (!store.checkInFlight) return      // the watchdog already gave up
-            store.checkInFlight = false
-            store.checkWatchdog.stop()
-            store.gatewayDiag = store.describeAnswer(r)
-            var v = store.parse(r)
-            // Any JSON answer means AI Gateway is there. The list may come bare
-            // or wrapped ({models: […]}); an error object means "there, no models".
-            if (v === null || store.isHostError(v)) { store.applyGatewayState("missing", [], 0); return }
-            if (!Array.isArray(v)) v = Array.isArray(v.models) ? v.models : []
-            var local = [], remote = 0
-            for (let i = 0; i < v.length; i++) {
-                if (!v[i]) continue
-                if (v[i].privacy === "local") local.push({ id: String(v[i].id), name: String(v[i].name || v[i].id), connectorName: String(v[i].connectorName || "") })
-                else remote++
-            }
-            store.applyGatewayState(local.length ? "ready" : remote ? "noLocal" : "noModels", local, remote)
-            // AI Gateway fills its model list from its providers when its own
-            // app asks (refreshModels). Until then models() can be empty even
-            // with Ollama set up and running, so ask for that ourselves, at
-            // most every 20 s; modelsChanged or the next check picks it up.
-            if (!local.length && Date.now() - store.lastRefreshAt > 20000) {  // (only reached when AI Gateway answered)
-                store.lastRefreshAt = Date.now()
-                store.gatewayCall("refreshModels", [], function () { Qt.callLater(function () { store.checkGateway(false) }) })
-            }
-        })
-        gatewayCall("connectors", [], function (r) {
-            var v = store.parse(r)
-            if (v === null || store.isHostError(v)) { store.connectorCount = -1; return }
-            if (!Array.isArray(v)) v = Array.isArray(v.connectors) ? v.connectors : []
-            store.connectorCount = v.length
-        })
-    }
+    // ── AI Gateway ───────────────────────────────────────────────────────────
+    // Check again: the backend shows "checking" and answers in gatewayJson.
+    function checkGateway(manual) { if (ready) quiet(backend.checkGateway()) }
 
-    function sameModels(a, b) {
-        if (a.length !== b.length) return false
-        for (let i = 0; i < a.length; i++) if (a[i].id !== b[i].id || a[i].connectorName !== b[i].connectorName) return false
-        return true
-    }
-    function applyGatewayState(state, local, remote) {
-        var was = gateway, first = !firstCheckDone
-        if (!sameModels(models, local)) models = local
-        remoteModelCount = remote
-        gateway = state
-        firstCheckDone = true
-        if (first && state !== "ready" && !setupDismissed && (page === "home" || page === "project")) openSetup()
-        if (!first && was !== "ready" && was !== "checking" && state === "ready")
-            notice("AI Gateway connected · " + local.length + " local model" + (local.length === 1 ? "" : "s"), false)
+    // The first answer about AI Gateway opens setup if it isn't ready; a later
+    // change to ready says so.
+    property bool firstCheckDone: false
+    property string lastGateway: "checking"
+    onGatewayChanged: {
+        var was = lastGateway
+        lastGateway = gateway
+        if (gateway === "checking") return
+        if (!firstCheckDone) {
+            firstCheckDone = true
+            if (gateway !== "ready" && !setupDismissed && (page === "home" || page === "project")) openSetup()
+            return
+        }
+        if (gateway === "ready" && was !== "ready" && was !== "checking")
+            notice("AI Gateway connected · " + models.length + " local model" + (models.length === 1 ? "" : "s"), false)
     }
 }

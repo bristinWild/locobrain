@@ -2,30 +2,36 @@
 
 #include <memory>
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QString>
 
-#include "logos_ui_plugin_context.h"
+#include "logos_module_context.h"
 #include "rep_locobrain_source.h"
 
 namespace locobrain_core {
 class Store;
 }
+class Gateway;
+class GatewayTransport;
 
 /*
  * LocobrainBackend: LocoBrain's C++ side in Basecamp.
  *
- * Runs in its own ui-host process and is the Qt Remote Objects source for
- * the contract in src/locobrain.rep; the QML view holds a replica.
+ * Runs as the core module locobrain_backend ("backend": "module", 1.7) and is
+ * the Qt Remote Objects source for the contract in src/locobrain.rep; the QML
+ * view holds a replica and has no other route into Logos.
  *
  * Owns the SQLite store (projects, chats, messages, settings) through
- * locobrain_core, and assembles prompts. It never talks to a model: the QML
- * Model client (src/qml/GatewayClient.qml) does that (docs/DEVELOPMENT.md §3).
+ * locobrain_core, assembles prompts, and runs answers in AI Gateway through
+ * its Gateway (src/gateway.*), saving them as they arrive.
  *
- * Data: $LOGOS_USER_DIR/module_data/locobrain/locobrain.sqlite3 (folder 0700,
- * file 0600). Logs go to std::cerr prefixed "[locobrain]". Never log user
- * content: ids, counts, sizes and states only.
+ * Data: the host's per-module data folder (instancePersistencePath), with the
+ * pre-1.7 database copied in once (src/data_location.*); folder 0700, file
+ * 0600. Logs go to std::cerr prefixed "[locobrain]". Never log user content:
+ * ids, counts, sizes and states only.
  */
-class LocobrainBackend : public LocobrainSimpleSource, public LogosUiPluginContext {
+class LocobrainBackend : public LocobrainSimpleSource, public LogosModuleContext {
 public:
   LocobrainBackend();
   ~LocobrainBackend() override;
@@ -46,19 +52,39 @@ public:
   QString listMessages(QString conversationId) override;
   QString startTurn(QString conversationId, QString text, QString model) override;
   QString retryTurn(QString assistantMessageId, QString model) override;
-  QString saveReply(QString messageId, QString content, QString status, QString model, QString error) override;
+  QString stopAnswer() override;
+  QString checkGateway() override;
+
+  // Tests only: run without the Logos host, on a fake AI Gateway, in `dir`.
+  void startForTests(GatewayTransport* transport, const QString& dir);
 
 protected:
-  // Fired once the plugin context is wired: opens and migrates the database.
+  // Fired once the host has wired the module: opens (and if needed moves)
+  // the database, subscribes to AI Gateway's events, starts checking it.
   void onContextReady() override;
+  // Closing the app: stop a running answer so it is saved as "stopped".
+  LogosShutdown aboutToUnload() override;
 
 private:
-  // The folder LocoBrain keeps its data in (created if missing).
-  static QString dataDir();
-  void openStore();
+  void openStore(const QString& dir);
+  void startGateway(GatewayTransport* transport);
   // Republishes projectsJson from the store.
   void refreshProjects();
+  // Starts the answer for a turn the store just recorded.
+  void beginAnswer(const QString& messageId, const QString& conversationId, const QString& model,
+                   const QJsonArray& prompt);
+  void onAnswerProgress(const QString& messageId, const QString& text);
+  void onAnswerEnded(const QString& messageId, const QString& state, const QString& text, const QString& model,
+                     const QString& error);
+  void publishStream(const QString& status, const QString& text, const QString& model, const QString& error);
 
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;
+  std::unique_ptr<GatewayTransport> transport_;   // the real one (owned) when hosted
+  std::unique_ptr<Gateway> gateway_;
+  // The answer being written
+  QString streamMessageId_;
+  QString streamConversationId_;
+  QString streamModel_;
+  qint64 lastSaveAt_ = 0;
 };

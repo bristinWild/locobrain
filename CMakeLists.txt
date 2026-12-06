@@ -25,12 +25,20 @@ logos_module(
     SOURCES
         src/locobrain_backend.h
         src/locobrain_backend.cpp
+        src/gateway.h
+        src/gateway.cpp
+        src/logos_gateway_transport.h
+        src/logos_gateway_transport.cpp
+        src/data_location.h
+        src/data_location.cpp
     INCLUDE_DIRS
         src
     LINK_LIBRARIES
         locobrain_core
 )
 
-# The backend publishes this to the view (Settings shows "LocoBrain 0.1.0").
+# The backend publishes this to the view (Settings shows "LocoBrain 0.1.3").
+# (With "backend": "module" the builder also builds this from a copy named
+# locobrain_backend; MODULE_NAME follows it.)
 target_compile_definitions(${MODULE_NAME}_module_plugin PRIVATE
     LOCOBRAIN_VERSION="${MODULE_VERSION}")
