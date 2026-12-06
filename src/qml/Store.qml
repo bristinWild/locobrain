@@ -80,10 +80,20 @@ QtObject {
     signal notice(string text, bool isError)
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+    // Answers arrive as JSON text, an already-parsed value, or (from
+    // Basecamp 0.4.1's QML bridge) JSON text encoded once more as a JSON
+    // string: "\"[{…}]\"". Unwrap up to two string layers.
     function parse(raw) {
-        var s = String(raw === undefined || raw === null ? "" : raw).trim()
-        if (s.charAt(0) !== "{" && s.charAt(0) !== "[") return null
-        try { return JSON.parse(s) } catch (e) { return null }
+        var v = raw
+        for (let layer = 0; layer < 3; layer++) {
+            if (v !== null && typeof v === "object") return v
+            const s = String(v === undefined || v === null ? "" : v).trim()
+            const c = s.charAt(0)
+            if (c !== "{" && c !== "[" && c !== "\"") return null
+            try { v = JSON.parse(s) } catch (e) { return null }
+            if (typeof v !== "string") return (v !== null && typeof v === "object") ? v : null
+        }
+        return null
     }
 
     // Runs a backend SLOT call (a pending reply) and hands the parsed answer
@@ -211,9 +221,12 @@ QtObject {
         })
     }
 
+    // A new chat in the open project, or in the most recently active one
+    // when none is open (e.g. from Settings).
     function newChat() {
-        var p = currentProject
+        var p = currentProject || (projects.length ? projects[0] : null)
         if (!ready || !p) return
+        if (!currentProject) selectedProjectId = p.id
         // Already on an empty chat in this project: stay there.
         if (page === "chat" && conversation && conversation.projectId === p.id && messages.count === 0) return
         call(backend.createConversation(p.id), function (v) {
@@ -317,25 +330,52 @@ QtObject {
     // Calls ai_gateway_core directly, as AI Gateway's own view does. Only a
     // JSON answer counts; LocoBrain lists LOCAL models only (privacy "local"),
     // and every chat asks for minPrivacy "local" (docs/DEVELOPMENT.md §3).
+    // Calls AI Gateway's core; done(answer) gets "" if the call throws.
     function gatewayCall(method, args, done) {
+        if (typeof logos === "undefined" || !logos) { Qt.callLater(function () { done("") }); return }
         if (typeof logos.callModuleAsync === "function") {
-            try { logos.callModuleAsync("ai_gateway_core", method, args, done, 8000) } catch (e) { done("") }
+            try { logos.callModuleAsync("ai_gateway_core", method, args, done, 8000) }
+            catch (e) { Qt.callLater(function () { done("") }) }
         } else {
-            try { done(logos.callModule("ai_gateway_core", method, args)) } catch (e) { done("") }
+            try { const r = logos.callModule("ai_gateway_core", method, args); Qt.callLater(function () { done(r) }) }
+            catch (e2) { Qt.callLater(function () { done("") }) }
         }
+    }
+
+    // If models() never answers, don't stay on "Checking…" for good.
+    readonly property Timer checkWatchdog: Timer {
+        interval: 10000
+        onTriggered: if (store.gateway === "checking") {
+            store.gateway = "missing"; store.models = []; store.gatewayDiag = "no answer within 10 s"
+        }
+    }
+
+    // What AI Gateway last answered to models(), for Settings: helps tell
+    // "not installed" from "installed, no providers" from "answered oddly".
+    property string gatewayDiag: ""
+    function describeAnswer(r) {
+        if (r === undefined || r === null || r === "") return "no answer"
+        var t = typeof r === "object" ? JSON.stringify(r) : String(r)
+        return (typeof r) + ": " + (t.length > 160 ? t.substring(0, 160) + "…" : t)
     }
 
     onReadyChanged: if (ready && selectedProjectId) refreshConversations()
 
     function checkGateway() {
         gateway = "checking"
+        checkWatchdog.restart()
         gatewayCall("settings", [], function (r) {
             var v = store.parse(r)
             store.gatewayDefaultModel = v && v.defaultModel ? String(v.defaultModel) : ""
         })
         gatewayCall("models", [], function (r) {
+            store.checkWatchdog.stop()
+            store.gatewayDiag = store.describeAnswer(r)
             var v = store.parse(r)
-            if (!Array.isArray(v)) { store.gateway = "missing"; store.models = []; return }
+            // Any JSON answer means AI Gateway is there. The list may come bare
+            // or wrapped ({models: […]}); an error object means "there, no models".
+            if (v === null) { store.gateway = "missing"; store.models = []; return }
+            if (!Array.isArray(v)) v = Array.isArray(v.models) ? v.models : []
             var local = []
             for (let i = 0; i < v.length; i++)
                 if (v[i] && v[i].privacy === "local") local.push({ id: String(v[i].id), name: String(v[i].name || v[i].id), connectorName: String(v[i].connectorName || "") })

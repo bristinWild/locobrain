@@ -32,7 +32,7 @@ Rectangle {
             Layout.fillWidth: true
             theme: side.theme
             text: "New chat"; icon: "plus"
-            enabled: side.store.ready && !!side.store.currentProject
+            enabled: side.store.ready && side.store.projects.length > 0
             onClicked: side.store.newChat()
         }
 

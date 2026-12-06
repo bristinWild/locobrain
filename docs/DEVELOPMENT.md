@@ -108,6 +108,8 @@ Every method takes and returns JSON text.
 4. Poll on each `jobUpdate` for our `watchId`, plus every ~400 ms while a job runs (AI Gateway's own view does both).
 5. **Stop** = `cancel(jobId)`; the job ends as `cancelled`.
 
+**Basecamp 0.4.1 double-encodes answers to QML.** `logos.callModuleAsync` hands a `tstr` result back as JSON text *encoded again as a JSON string* (`"[{\"id\":…}]"`), so one `JSON.parse` yields a string. Both `parse()` functions unwrap up to two string layers. Found in Basecamp, where LocoBrain first showed "Not found" while AI Gateway was running; Settings now shows AI Gateway's raw answer whenever no model is found, for exactly this kind of problem.
+
 **What LocoBrain does (1.4, `src/qml/GatewayClient.qml`):** polls `job(jobId)` every 400 ms and on each `jobUpdate` for its `watchId`, like AI Gateway's own view. It reads the whole text each time (local answers are short); switch to `jobDelta` if long answers ever make polling heavy. Stop sends `cancel` and ends the answer at once with what arrived. Two polls can cross, so text never goes backwards; after 8 failed polls in a row the answer ends as an error ("Lost contact with AI Gateway").
 
 ### Models

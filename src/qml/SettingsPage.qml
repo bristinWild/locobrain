@@ -81,6 +81,23 @@ Rectangle {
                                     }
                                 }
                             }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: page.store.gateway !== "checking" && page.store.models.length === 0
+                                wrapMode: Text.Wrap
+                                text: page.store.gateway === "missing"
+                                      ? "LocoBrain couldn't get an answer from AI Gateway. Make sure AI Gateway is installed, open it once, then press Check again."
+                                      : "AI Gateway is running but has no local model. In AI Gateway → Connectors, add Ollama, then press Check again."
+                                color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: page.store.gatewayDiag !== "" && page.store.models.length === 0
+                                wrapMode: Text.WrapAnywhere
+                                text: "AI Gateway answered: " + page.store.gatewayDiag
+                                textFormat: Text.PlainText
+                                color: page.theme.textSecondary; font.family: page.theme.mono; font.pixelSize: 11
+                            }
                         }
                     }
 

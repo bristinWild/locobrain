@@ -29,10 +29,20 @@ QtObject {
     property var textCallback: null
     property var endCallback: null
 
+    // Answers arrive as JSON text, an already-parsed value, or (from
+    // Basecamp 0.4.1's QML bridge) JSON text encoded once more as a JSON
+    // string: "\"[{…}]\"". Unwrap up to two string layers.
     function parse(raw) {
-        var s = String(raw === undefined || raw === null ? "" : raw).trim()
-        if (s.charAt(0) !== "{" && s.charAt(0) !== "[") return null
-        try { return JSON.parse(s) } catch (e) { return null }
+        var v = raw
+        for (let layer = 0; layer < 3; layer++) {
+            if (v !== null && typeof v === "object") return v
+            const s = String(v === undefined || v === null ? "" : v).trim()
+            const c = s.charAt(0)
+            if (c !== "{" && c !== "[" && c !== "\"") return null
+            try { v = JSON.parse(s) } catch (e) { return null }
+            if (typeof v !== "string") return (v !== null && typeof v === "object") ? v : null
+        }
+        return null
     }
 
     function call(method, args, done, timeoutMs) {

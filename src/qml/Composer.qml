@@ -60,7 +60,7 @@ ColumnLayout {
                     width: scroll.width
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.PlainText
-                    enabled: !composer.blocked
+                    // Typing stays open while chat is unavailable; only sending waits.
                     selectByMouse: true
                     color: composer.theme.text
                     selectionColor: "#CFE9D9"; selectedTextColor: composer.theme.text
