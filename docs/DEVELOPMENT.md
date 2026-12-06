@@ -280,7 +280,7 @@ Each milestone ends with something runnable. Don't start the next until the curr
 | **1.1** ✅ | **Module skeleton** | `nix build` succeeds; `nix run` opens an empty LocoBrain view in Basecamp; logs show `[locobrain]` startup. |
 | **1.2** ✅ | **Core stores** | `locobrain_core` creates the DB with migrations; project/conversation/message CRUD; prompt assembly with history budget; `scripts/test-core.sh` passes. |
 | **1.3** ✅ | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
-| **1.4** (written, testing) | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
+| **1.4** ✅ | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
 | **1.5** | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
 | **1.6** | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
 | **1.7** | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
@@ -352,6 +352,8 @@ Never run two instances on the same data folder.
 nix build .#lgx-portable -L     # → result/*.lgx
 ```
 Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama must be running with a model pulled (`ollama pull qwen2.5:0.5b`) and connected in AI Gateway → Connectors.
+
+**Verified in Basecamp 0.4.1 (2026-12-06):** chat with `qwen2.5:0.5b` through AI Gateway (Ollama connector), streaming, Stop, Retry, delete, and chats surviving a restart.
 
 **What was checked before hand-off (1.4):** `locobrain_core` tests (g++ with address and undefined-behaviour sanitizers, and clang); the backend compiled against Qt 6.4 + QtRemoteObjects with the real `logos_ui_plugin_context.h` and run through every SLOT in a smoke test (sanitizers on); every QML file through `qmllint`; and the real QML driven offscreen against a fake backend and a fake AI Gateway that streams: send, stream, save, stop, retry, error, blocked, new/empty chats.
 
