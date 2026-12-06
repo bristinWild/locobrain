@@ -52,6 +52,10 @@ class Locobrain
     // (Not "setDefaultModel": that name is the PROP's generated setter.)
     SLOT(QString chooseDefaultModel(QString model))
 
+    // Look: "light" (default), "dark" or "system" (follow the OS). 1.6.
+    PROP(QString theme="light" READONLY)
+    SLOT(QString chooseTheme(QString theme))
+
     // Each returns {"ok": true, "project": {…}} or {"ok": false, "error": "…"}.
     // Errors are written for the user ("Project name can't be empty").
     SLOT(QString createProject(QString name))

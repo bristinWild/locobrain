@@ -187,12 +187,14 @@ Rules:
 | `appVersion`, `ready`, `status`, `dataPath` | Startup state and where the database is |
 | `projectsJson` | Every project, most recently active first (with `chatCount`) |
 | `defaultModel` | LocoBrain's default chat model, `""` = AI Gateway's choice (1.5; saved in the `settings` table) |
+| `theme` | `light` (default), `dark` or `system` (1.6; saved in the `settings` table) |
 
 **Slots**
 | Slot | Does |
 |---|---|
 | `hello()` | Startup check |
 | `chooseDefaultModel(model)` | Sets `defaultModel` (not `setDefaultModel`: that is the PROP's generated setter) |
+| `chooseTheme(theme)` | Sets `theme`; anything but light, dark or system is refused |
 | `createProject`, `renameProject`, `setProjectInstructions`, `setProjectModel`, `deleteProject` | Projects (1.3) |
 | `listConversations(projectId)`, `createConversation(projectId)`, `renameConversation`, `deleteConversation` | Chats (1.4) |
 | `listMessages(conversationId)` | A chat and its latest 200 messages |
@@ -242,11 +244,13 @@ Layout: sidebar (projects, chats nested under the open project, gateway status c
 Later phases add tabs to a project: **Memory**, **Sources**, **Connections**. Don't show them until they work.
 
 ### Rules
-- **Markdown in answers, safely (1.6):** render a sanitised subset; never load remote images or HTML (same approach as Forumer's `markdown.js`). Until then answers are plain, selectable text: Qt's built-in `MarkdownText` would fetch a remote image URL in an answer.
+- **Markdown in answers, safely (1.6, `src/qml/markdown.js`):** LocoBrain's own converter, not Qt's `MarkdownText` (which passes raw HTML through and loads images from any URL). Every character of the answer is escaped before tags are added; `![alt](url)` becomes "[image: alt]" and no `<img>` is ever produced; only `http(s)` links are kept, and clicking one **copies** it (LocoBrain never opens a link by itself). Supported: paragraphs, line breaks, headings, nested lists, quotes, rules, tables, fenced code (its own block with Copy; an unclosed fence while streaming is shown as code), inline code, bold, italic, strike. Tests: `node tests/markdown.test.js`. The user's own messages stay plain text.
 - **Code blocks** with a copy button.
 - **Streaming must stay smooth:** append text to the last message only; don't rebuild the list per chunk.
-- Keyboard: Ctrl/⌘+N new chat, Ctrl/⌘+K switch project, Esc stops generation.
-- Light and dark themes from the start.
+- Keyboard (1.6): ⌘N / Ctrl+N new chat, ⌘⇧N / Ctrl+Shift+N new project, Esc stops an answer. No ⌘K project switcher: ⌘K is Basecamp's own search.
+- Light and dark themes (1.6): every colour is a token in `Theme.qml` with a light and a dark value; Settings → Appearance chooses Light (default), Dark or Match system, saved in the database (`theme` PROP).
+- Fonts (1.6): DM Sans and JetBrains Mono ship in `src/qml/fonts/` (SIL OFL 1.1, licence files beside them), loaded with `FontLoader`. They are fixed-weight cuts (Regular, Medium, SemiBold, Bold, Italic; mono Regular, Bold) made with fontTools from the upstream variable fonts in google/fonts, renamed to one family each so every platform groups the weights.
+- Accessibility (1.6): custom buttons (`PillButton`, sidebar rows, chat cards, menus, the model picker) set `Accessible.role`, a name and `Accessible.onPressAction`, so screen readers and other assistive tools can press them; without the press action they announced a button that did nothing.
 - Every error says what happened and what to do ("Ollama isn't running: start it and press Retry").
 
 ---
@@ -273,12 +277,18 @@ locobrain/
 │       ├── Theme.qml            design tokens (§6)
 │       ├── Sidebar.qml, WelcomePage.qml, ProjectPage.qml, ChatPage.qml, SetupPage.qml, SettingsPage.qml
 │       ├── MessageItem.qml, Composer.qml, LogoMark.qml
+│       ├── markdown.js          safe Markdown → rich text + code blocks (1.6)
+│       ├── fonts/               DM Sans, JetBrains Mono (OFL) (1.6)
 │       ├── PillButton.qml, ModelPicker.qml, Toast.qml
 │       └── TextPromptDialog.qml, ConfirmDialog.qml
 ├── lib/locobrain_core/          C++20 + SQLite; no Qt
 │   ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info
 │   ├── src/
 │   └── tests/
+├── contracts/
+│   └── ai_gateway_core.lidl     AI Gateway core's interface, vendored (1.5)
+├── tests/
+│   └── markdown.test.js         node tests/markdown.test.js
 └── scripts/
     └── test-core.sh             build and run locobrain_core tests
 ```
@@ -298,7 +308,7 @@ Each milestone ends with something runnable. Don't start the next until the curr
 | **1.3** ✅ | **Projects in the UI** | Sidebar lists projects; create, rename, delete and instructions work and survive a restart. |
 | **1.4** ✅ | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
 | **1.5** ✅ | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
-| **1.6** | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
+| **1.6** (written, testing) | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
 | **1.7** | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
 
 **Phase 1 is done** when someone who isn't us installs LocoBrain from the catalog, follows the setup screen, and has a saved multi-turn chat with a local model.
@@ -409,6 +419,9 @@ Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama m
 | 2026-12-06 | Composer is a plain `TextEdit` in a `Flickable`, not a styled `TextArea` | Same reason as the rest of the UI: Basecamp's macOS style ignores custom backgrounds |
 | 2026-12-06 | Gateway status is re-checked automatically (5 s until ready, then 60 s, plus `modelsChanged`) instead of only on Check again | Opening AI Gateway or adding Ollama shows up in LocoBrain without a click |
 | 2026-12-06 | **`ai_gateway_core` is a declared dependency**, its contract vendored at `contracts/ai_gateway_core.lidl` (copied unchanged from AI Gateway 0.1.10's package, `assets/lidl/`) and wired in with `dependency_overrides` | Basecamp starts a core module only with an app that depends on it: without this, LocoBrain's calls time out until the user opens AI Gateway's app. Cost: LocoBrain needs AI Gateway installed, and `nix run` (which can't bundle AI Gateway) may not load it. Update the LIDL copy when AI Gateway's core changes its API |
+| 2026-12-06 | Own Markdown converter for answers; links are copied, not opened | Qt's `MarkdownText` would render raw HTML and fetch remote images from an answer, which leaks that the user is reading it |
+| 2026-12-06 | Bundle the fonts as fixed weights | Variable fonts render unevenly across Qt's font back-ends; ~0.5 MB for both families |
+| 2026-12-06 | Light theme stays the default; dark and "match system" are opt-in | Matches the approved design; Basecamp itself is dark, so a user may well want dark |
 | 2026-12-06 | Phase 1 stores data unencrypted (0600 file), encryption arrives in Phase 2 | Key-management choice belongs with the memory work; schema and storage sit behind one interface so the switch is contained |
 
 ---

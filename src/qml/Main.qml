@@ -11,7 +11,12 @@ import QtQuick.Layouts
 Item {
     id: root
 
-    Theme { id: appTheme }
+    Theme {
+        id: appTheme
+        // Light by default; dark, or follow the system, from Settings.
+        dark: appStore.themeMode === "dark"
+              || (appStore.themeMode === "system" && Qt.styleHints.colorScheme === Qt.ColorScheme.Dark)
+    }
 
     Store {
         id: appStore
@@ -70,6 +75,8 @@ Item {
                 onRenameRequested: renameChatDialog.openWith(appStore.conversation ? appStore.conversation.title : "")
                 onDeleteRequested: deleteChatDialog.open()
                 onCopyRequested: function (text) { root.copyText(text) }
+                // LocoBrain never opens a link from an answer by itself.
+                onLinkRequested: function (url) { root.copyText(url, "Link copied. Paste it in your browser to open it.") }
             }
             SetupPage {
                 anchors.fill: parent
@@ -136,13 +143,32 @@ Item {
         }
     }
 
+    // Keyboard: ⌘N / Ctrl+N new chat, ⌘⇧N / Ctrl+Shift+N new project, Esc
+    // stops an answer. (⌘K is Basecamp's own search, so no project switcher
+    // shortcut.) Only while LocoBrain is the visible app.
+    Shortcut {
+        sequences: [StandardKey.New]
+        enabled: root.visible && appStore.ready && appStore.projects.length > 0
+        onActivated: appStore.newChat()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+N"
+        enabled: root.visible && appStore.ready
+        onActivated: newProjectDialog.openWith("")
+    }
+    Shortcut {
+        sequence: "Esc"
+        enabled: root.visible && appStore.answering
+        onActivated: appStore.stop()
+    }
+
     // QML has no clipboard API: copy through an invisible TextEdit.
-    function copyText(text) {
+    function copyText(text, message) {
         clipboard.text = text
         clipboard.selectAll()
         clipboard.copy()
         clipboard.text = ""
-        toast.show("Copied to clipboard", false)
+        toast.show(message || "Copied to clipboard", false)
     }
     TextEdit { id: clipboard; visible: false; textFormat: TextEdit.PlainText }
 

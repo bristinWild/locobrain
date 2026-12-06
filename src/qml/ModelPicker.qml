@@ -20,7 +20,8 @@ Rectangle {
     border.color: theme.borderControl
     opacity: enabled ? 1 : 0.55
     Accessible.role: Accessible.ComboBox
-    Accessible.name: "Model"
+    Accessible.name: "Model: " + (picker.current ? picker.current : picker.defaultLabel)
+    Accessible.onPressAction: if (picker.enabled) menu.open()
 
     RowLayout {
         anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 14; spacing: 8
@@ -68,6 +69,9 @@ Rectangle {
                         }
                         Text { visible: opt.modelData.id === picker.current; text: "✓"; color: picker.theme.accent; font.pixelSize: 13 }
                     }
+                    Accessible.role: Accessible.MenuItem
+                    Accessible.name: opt.modelData.id ? opt.modelData.id : opt.modelData.name
+                    Accessible.onPressAction: { menu.close(); if (opt.modelData.id !== picker.current) picker.chosen(opt.modelData.id) }
                     MouseArea { id: optMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: { menu.close(); if (opt.modelData.id !== picker.current) picker.chosen(opt.modelData.id) } }
                 }

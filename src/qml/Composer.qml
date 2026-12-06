@@ -30,7 +30,7 @@ ColumnLayout {
         color: composer.theme.surface
         border.color: field.activeFocus ? composer.theme.borderControl : composer.theme.border
         // Soft shadow (the design's 0 2px 10px rgba(0,0,0,.05)).
-        Rectangle { z: -1; anchors.fill: parent; anchors.topMargin: 2; anchors.bottomMargin: -2; radius: parent.radius; color: "#0D000000" }
+        Rectangle { z: -1; anchors.fill: parent; anchors.topMargin: 2; anchors.bottomMargin: -2; radius: parent.radius; color: composer.theme.shadow }
 
         RowLayout {
             anchors.fill: parent
@@ -63,7 +63,7 @@ ColumnLayout {
                     // Typing stays open while chat is unavailable; only sending waits.
                     selectByMouse: true
                     color: composer.theme.text
-                    selectionColor: "#CFE9D9"; selectedTextColor: composer.theme.text
+                    selectionColor: composer.theme.selection; selectedTextColor: composer.theme.text
                     font.family: composer.theme.font; font.pixelSize: 14
                     Accessible.role: Accessible.EditableText
                     Accessible.name: "Message"

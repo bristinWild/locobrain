@@ -39,6 +39,7 @@ public:
   QString deleteProject(QString id) override;
   QString listConversations(QString projectId) override;
   QString chooseDefaultModel(QString model) override;
+  QString chooseTheme(QString theme) override;
   QString createConversation(QString projectId) override;
   QString renameConversation(QString id, QString title) override;
   QString deleteConversation(QString id) override;

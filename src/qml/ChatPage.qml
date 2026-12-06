@@ -15,6 +15,7 @@ Rectangle {
     signal renameRequested()
     signal deleteRequested()
     signal copyRequested(string text)
+    signal linkRequested(string url)
 
     color: theme.surface
 
@@ -63,6 +64,8 @@ Rectangle {
                     color: projMouse.containsMouse ? page.theme.text : page.theme.textSecondary
                     font.family: page.theme.font; font.pixelSize: 12
                     MouseArea { id: projMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.Link; Accessible.name: "Open project " + (page.project ? page.project.name : "")
+                        Accessible.onPressAction: if (page.project) page.store.openProject(page.project.id)
                         onClicked: if (page.project) page.store.openProject(page.project.id) }
                 }
                 Text {
@@ -99,6 +102,7 @@ Rectangle {
                 border.color: page.theme.borderControl
                 Accessible.role: Accessible.Button
                 Accessible.name: "More options"
+                Accessible.onPressAction: moreMenu.open()
                 Text { anchors.centerIn: parent; text: "⋯"; color: page.theme.textSoft; font.pixelSize: 16 }
                 MouseArea { id: moreMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: moreMenu.open() }
                 Popup {
@@ -120,6 +124,8 @@ Rectangle {
                                 Text { anchors.verticalCenter: parent.verticalCenter; x: 10; text: opt.modelData.label
                                     color: opt.modelData.key === "delete" ? page.theme.danger : page.theme.text
                                     font.family: page.theme.font; font.pixelSize: 13 }
+                                Accessible.role: Accessible.MenuItem; Accessible.name: opt.modelData.label
+                                Accessible.onPressAction: { moreMenu.close(); if (opt.modelData.key === "rename") page.renameRequested(); else page.deleteRequested() }
                                 MouseArea { id: optMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: { moreMenu.close(); if (opt.modelData.key === "rename") page.renameRequested(); else page.deleteRequested() } }
                             }
@@ -180,6 +186,7 @@ Rectangle {
                             errorText: page.store.friendlyError(error)
                             canRetry: role === "assistant" && index === page.lastAnswerIndex() && !page.store.answering && !page.store.chatBlocker
                             onCopyRequested: function (text) { page.copyRequested(text) }
+                            onLinkRequested: function (url) { page.linkRequested(url) }
                             onRetryRequested: page.store.retry(messageId)
                             onSetupRequested: page.store.openSetup()
                         }
@@ -299,10 +306,10 @@ Rectangle {
                             spacing: 8
                             Rectangle {
                                 Layout.alignment: Qt.AlignHCenter
-                                width: 64; height: 64; radius: 18; color: "#F2F2F2"
+                                width: 64; height: 64; radius: 18; color: page.theme.tile
                                 // A folder, drawn: tab + body.
                                 Rectangle { x: 18; y: 22; width: 12; height: 6; radius: 2; color: "transparent"; border.color: page.theme.text; border.width: 1.6 }
-                                Rectangle { x: 18; y: 26; width: 28; height: 18; radius: 3; color: "#F2F2F2"; border.color: page.theme.text; border.width: 1.6 }
+                                Rectangle { x: 18; y: 26; width: 28; height: 18; radius: 3; color: page.theme.tile; border.color: page.theme.text; border.width: 1.6 }
                             }
                             Text { Layout.alignment: Qt.AlignHCenter; text: page.project ? page.project.name : ""; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.maximumWidth: projCol.width
                                 color: page.theme.text; font.family: page.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }

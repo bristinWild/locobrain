@@ -78,6 +78,11 @@ QJsonObject turnJson(const locobrain_core::Turn& t) {
 }
 
 constexpr const char* kDefaultModelKey = "default_model";
+constexpr const char* kThemeKey = "theme";
+
+bool validTheme(const QString& t) {
+  return t == QLatin1String("light") || t == QLatin1String("dark") || t == QLatin1String("system");
+}
 
 QString ok(QJsonObject o = {}) {
   o.insert(QStringLiteral("ok"), true);
@@ -154,6 +159,8 @@ void LocobrainBackend::openStore() {
     std::cerr << std::endl;
     refreshProjects();
     setDefaultModel(q(store_->get_setting(kDefaultModelKey).value_or("")));
+    const QString theme = q(store_->get_setting(kThemeKey).value_or("light"));
+    setTheme(validTheme(theme) ? theme : QStringLiteral("light"));
     setReady(true);
     setStatus(QStringLiteral("Ready"));
   } catch (const std::exception& e) {
@@ -328,5 +335,15 @@ QString LocobrainBackend::chooseDefaultModel(QString model) {
     setDefaultModel(m);
     std::cerr << "[locobrain] default model " << (m.isEmpty() ? std::string("cleared") : "set") << std::endl;
     return ok({{QStringLiteral("defaultModel"), m}});
+  });
+}
+
+QString LocobrainBackend::chooseTheme(QString theme) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    if (!validTheme(theme)) throw locobrain_core::StoreError("Unknown theme");
+    store_->set_setting(kThemeKey, s(theme));
+    setTheme(theme);
+    std::cerr << "[locobrain] theme " << s(theme) << std::endl;
+    return ok({{QStringLiteral("theme"), theme}});
   });
 }

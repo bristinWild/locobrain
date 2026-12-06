@@ -29,12 +29,12 @@ Rectangle {
             width: 18; height: 18; radius: 9
             color: toast.isError ? toast.theme.danger : toast.theme.accent
             anchors.verticalCenter: parent.verticalCenter
-            Text { anchors.centerIn: parent; text: toast.isError ? "!" : "✓"; color: "#FFFFFF"; font.pixelSize: 11; font.bold: true }
+            Text { anchors.centerIn: parent; text: toast.isError ? "!" : "✓"; color: toast.theme.toastText; font.pixelSize: 11; font.bold: true }
         }
         Text {
             text: toast.message
             textFormat: Text.PlainText
-            color: "#FFFFFF"; font.family: toast.theme.font; font.pixelSize: 13
+            color: toast.theme.toastText; font.family: toast.theme.font; font.pixelSize: 13
             anchors.verticalCenter: parent.verticalCenter
         }
     }

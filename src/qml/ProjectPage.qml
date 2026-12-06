@@ -113,6 +113,7 @@ Rectangle {
                                 border.color: page.theme.border
                                 Accessible.role: Accessible.Button
                                 Accessible.name: chat.modelData.title || "New chat"
+                                Accessible.onPressAction: page.store.openChat(chat.modelData.id)
                                 MouseArea { id: chatMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: page.store.openChat(chat.modelData.id) }
                                 ColumnLayout {
@@ -180,8 +181,8 @@ Rectangle {
                                             width: insFlick.width
                                             wrapMode: TextEdit.Wrap
                                             selectByMouse: true
-                                            selectionColor: "#CFE9D9"
-                                            selectedTextColor: "#111111"
+                                            selectionColor: page.theme.selection
+                                            selectedTextColor: page.theme.text
                                             color: page.theme.text; font.family: page.theme.font; font.pixelSize: 13
                                             Accessible.name: "Project instructions"
                                             Text {

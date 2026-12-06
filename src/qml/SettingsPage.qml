@@ -119,6 +119,35 @@ Rectangle {
                         }
                     }
 
+                    // Appearance
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: lookCol.implicitHeight + 36
+                        radius: page.theme.radiusCard; color: page.theme.surface; border.color: page.theme.border
+                        ColumnLayout {
+                            id: lookCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 18
+                            spacing: 12
+                            Text { text: "Appearance"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
+                            Row {
+                                spacing: 8
+                                Repeater {
+                                    model: [{ key: "light", label: "Light" }, { key: "dark", label: "Dark" }, { key: "system", label: "Match system" }]
+                                    delegate: PillButton {
+                                        required property var modelData
+                                        theme: page.theme
+                                        small: true
+                                        kind: page.store.themeMode === modelData.key ? "primary" : "secondary"
+                                        text: modelData.label
+                                        Accessible.checkable: true
+                                        Accessible.checked: page.store.themeMode === modelData.key
+                                        onClicked: page.store.chooseTheme(modelData.key)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Your data
                     Rectangle {
                         Layout.fillWidth: true

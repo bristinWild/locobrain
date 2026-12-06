@@ -29,7 +29,7 @@ Popup {
     focus: true
     padding: 24
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    Overlay.modal: Rectangle { color: "#59000000" }
+    Overlay.modal: Rectangle { color: dlg.theme.scrim }
     background: Rectangle { radius: dlg.theme.radiusCard; color: dlg.theme.surface; border.color: dlg.theme.border }
 
     function submit() {
@@ -59,8 +59,8 @@ Popup {
                     maximumLength: dlg.maxLength
                     color: dlg.theme.text; font.family: dlg.theme.font; font.pixelSize: 14
                     selectByMouse: true
-                    selectionColor: "#CFE9D9"
-                    selectedTextColor: "#111111"
+                    selectionColor: dlg.theme.selection
+                    selectedTextColor: dlg.theme.text
                     clip: true
                     Accessible.name: dlg.label
                     onTextChanged: dlg.error = ""

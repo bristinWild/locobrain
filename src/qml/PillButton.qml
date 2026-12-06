@@ -17,13 +17,15 @@ Rectangle {
     implicitWidth: row.implicitWidth + (tiny ? 20 : small ? 24 : 32)
     radius: height / 2
     opacity: enabled ? 1 : 0.45
-    color: primary ? (mouse.containsMouse ? "#2A2A2A" : theme.text)
+    color: primary ? (mouse.containsMouse ? theme.primaryHover : theme.primary)
                    : (mouse.containsMouse && kind !== "ghost" ? theme.surfaceMuted : (kind === "ghost" ? "transparent" : theme.surface))
     border.width: primary || kind === "ghost" ? 0 : 1
     border.color: kind === "danger" ? theme.dangerBorder : theme.borderControl
 
     Accessible.role: Accessible.Button
     Accessible.name: text
+    // Screen readers and other accessibility tools press buttons this way.
+    Accessible.onPressAction: if (btn.enabled) btn.clicked()
     activeFocusOnTab: true
     Keys.onReturnPressed: if (enabled) btn.clicked()
     Keys.onSpacePressed: if (enabled) btn.clicked()
@@ -35,7 +37,7 @@ Rectangle {
         Rectangle {
             visible: btn.icon === "stop"
             width: 10; height: 10; radius: 2
-            color: btn.primary ? "#FFFFFF" : btn.theme.text
+            color: btn.primary ? btn.theme.primaryText : btn.theme.text
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
@@ -43,7 +45,7 @@ Rectangle {
             text: "↑"
             font.pixelSize: 15
             font.weight: Font.DemiBold
-            color: btn.primary ? "#FFFFFF" : btn.theme.text
+            color: btn.primary ? btn.theme.primaryText : btn.theme.text
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
@@ -51,7 +53,7 @@ Rectangle {
             text: "+"
             font.pixelSize: btn.small ? 15 : 17
             font.weight: Font.DemiBold
-            color: btn.primary ? "#FFFFFF" : btn.theme.text
+            color: btn.primary ? btn.theme.primaryText : btn.theme.text
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
@@ -59,7 +61,7 @@ Rectangle {
             font.family: btn.theme.font
             font.pixelSize: btn.tiny ? 12 : btn.small ? 13 : 14
             font.weight: Font.Medium
-            color: btn.primary ? "#FFFFFF" : (btn.kind === "danger" ? btn.theme.danger : btn.theme.text)
+            color: btn.primary ? btn.theme.primaryText : (btn.kind === "danger" ? btn.theme.danger : btn.theme.text)
             anchors.verticalCenter: parent.verticalCenter
         }
     }

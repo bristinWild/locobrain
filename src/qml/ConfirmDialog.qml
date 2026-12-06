@@ -18,7 +18,7 @@ Popup {
     focus: true
     padding: 24
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    Overlay.modal: Rectangle { color: "#59000000" }
+    Overlay.modal: Rectangle { color: dlg.theme.scrim }
     background: Rectangle { radius: dlg.theme.radiusCard; color: dlg.theme.surface; border.color: dlg.theme.border }
 
     contentItem: ColumnLayout {

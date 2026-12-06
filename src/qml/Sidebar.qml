@@ -48,7 +48,7 @@ Rectangle {
                 Accessible.role: Accessible.Button
                 Accessible.name: "New project"
                 Text { anchors.centerIn: parent; text: "+"; color: side.theme.textSoft; font.pixelSize: 15; font.bold: true }
-                MouseArea { id: plusMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: side.newProjectRequested() }
+                MouseArea { id: plusMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; Accessible.role: Accessible.Button; Accessible.name: "New project"; Accessible.onPressAction: side.newProjectRequested(); onClicked: side.newProjectRequested() }
             }
         }
 
@@ -100,7 +100,7 @@ Rectangle {
                     }
                     Text { text: item.modelData.chatCount || ""; color: side.theme.textSecondary; font.pixelSize: 12 }
                 }
-                MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: side.store.openProject(item.modelData.id) }
+                MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; Accessible.role: Accessible.Button; Accessible.name: item.modelData.name; Accessible.onPressAction: side.store.openProject(item.modelData.id); onClicked: side.store.openProject(item.modelData.id) }
               }
 
               // The open project's chats (the 8 most recent; the project page lists all).
@@ -125,7 +125,7 @@ Rectangle {
                         text: chatRow.modelData.title || "New chat"
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        color: chatRow.selected ? side.theme.text : "#5C5C5C"
+                        color: chatRow.selected ? side.theme.text : side.theme.textMuted
                         font.family: side.theme.font; font.pixelSize: 13
                     }
                     Rectangle {
@@ -134,7 +134,7 @@ Rectangle {
                         anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                         width: 6; height: 6; radius: 3; color: side.theme.accent
                     }
-                    MouseArea { id: chatMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: side.store.openChat(chatRow.modelData.id) }
+                    MouseArea { id: chatMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; Accessible.role: Accessible.Button; Accessible.name: chatRow.modelData.title || "New chat"; Accessible.onPressAction: side.store.openChat(chatRow.modelData.id); onClicked: side.store.openChat(chatRow.modelData.id) }
                 }
               }
             }
@@ -171,8 +171,10 @@ Rectangle {
             }
             Accessible.role: Accessible.Button
             Accessible.name: "AI Gateway: " + side.store.gatewayLine
+            Accessible.onPressAction: gwMouse.open()
             MouseArea { id: gwMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onClicked: side.store.gatewayReady || side.store.gateway === "checking" ? side.store.page = "settings" : side.store.openSetup() }
+                function open() { if (side.store.gatewayReady || side.store.gateway === "checking") side.store.page = "settings"; else side.store.openSetup() }
+                onClicked: open() }
         }
 
         // Settings
@@ -191,7 +193,7 @@ Rectangle {
                 Text { text: "⚙"; color: side.theme.textSoft; font.pixelSize: 15 }
                 Text { text: "Settings"; color: side.theme.text; font.family: side.theme.font; font.pixelSize: 14; Layout.fillWidth: true }
             }
-            MouseArea { id: setMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: side.store.page = "settings" }
+            MouseArea { id: setMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; Accessible.role: Accessible.Button; Accessible.name: "Settings"; Accessible.onPressAction: side.store.page = "settings"; onClicked: side.store.page = "settings" }
         }
     }
 }

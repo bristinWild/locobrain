@@ -1,33 +1,68 @@
-// Design tokens from the approved design (docs/DEVELOPMENT.md §6).
+// Design tokens from the approved design (docs/DEVELOPMENT.md §6), light and
+// dark. Every colour on screen comes from here; `dark` is set by Main.qml
+// from the user's choice in Settings (light, dark or match the system).
 import QtQuick
 
 QtObject {
+    id: theme
+    property bool dark: false
+    function pick(light, darkValue) { return theme.dark ? darkValue : light }
+
     // Surfaces
-    readonly property color surface: "#FFFFFF"
-    readonly property color surfaceMuted: "#FAFAFA"     // message area, page bodies
-    readonly property color sidebar: "#F6F6F6"
-    readonly property color hover: "#EFEFEF"
+    readonly property color surface: pick("#FFFFFF", "#141414")
+    readonly property color surfaceMuted: pick("#FAFAFA", "#1A1A1A")     // message area, page bodies
+    readonly property color sidebar: pick("#F6F6F6", "#0F0F0F")
+    readonly property color hover: pick("#EFEFEF", "#232323")
+    readonly property color tile: pick("#F2F2F2", "#222222")             // icon tiles
+    readonly property color codeBg: pick("#FBFBFB", "#1E1E1E")           // code blocks, later steps
     // Text
-    readonly property color text: "#111111"
-    readonly property color textBody: "#2A2A2A"
-    readonly property color textSoft: "#3A3A3A"
-    readonly property color textSecondary: "#6B6B6B"
+    readonly property color text: pick("#111111", "#F2F2F2")
+    readonly property color textBody: pick("#2A2A2A", "#E0E0E0")
+    readonly property color textSoft: pick("#3A3A3A", "#CFCFCF")
+    readonly property color textMuted: pick("#5C5C5C", "#B0B0B0")
+    readonly property color textSecondary: pick("#6B6B6B", "#9B9B9B")
     // Lines
-    readonly property color border: "#ECECEC"          // cards
-    readonly property color borderControl: "#E4E4E4"   // buttons, inputs
-    readonly property color divider: "#EFEFEF"
+    readonly property color border: pick("#ECECEC", "#262626")          // cards
+    readonly property color borderControl: pick("#E4E4E4", "#333333")   // buttons, inputs
+    readonly property color divider: pick("#EFEFEF", "#232323")
+    readonly property color laterBorder: pick("#DADADA", "#333333")     // steps not reached yet
+    readonly property color laterRing: pick("#D0D0D0", "#444444")
+    // Primary button: black pill on light, light pill on dark
+    readonly property color primary: pick("#111111", "#F2F2F2")
+    readonly property color primaryHover: pick("#2A2A2A", "#D9D9D9")
+    readonly property color primaryText: pick("#FFFFFF", "#111111")
     // Accent and states
-    readonly property color accent: "#0E8443"
-    readonly property color accentSoft: "#EAF5EE"
-    readonly property color warn: "#8A4B00"
-    readonly property color warnSoft: "#FFF1DC"
-    readonly property color danger: "#B42318"
-    readonly property color dangerBorder: "#F1C9C9"
-    readonly property color toast: "#1A1A1A"
+    readonly property color accent: pick("#0E8443", "#18A058")
+    readonly property color accentText: "#FFFFFF"
+    readonly property color accentSoft: pick("#EAF5EE", "#13301F")
+    readonly property color warn: pick("#8A4B00", "#F2B45E")
+    readonly property color warnSoft: pick("#FFF1DC", "#33260F")
+    readonly property color danger: pick("#B42318", "#F27B70")
+    readonly property color dangerBorder: pick("#F1C9C9", "#5C2A26")
+    readonly property color toast: pick("#1A1A1A", "#2A2A2A")
+    readonly property color toastText: "#FFFFFF"
+    readonly property color logoTile: pick("#111111", "#000000")
+    readonly property color selection: pick("#CFE9D9", "#1F5A38")
+    readonly property color selectionOnAccent: "#0A5C2F"
+    readonly property color shadow: pick("#0D000000", "#33000000")
+    readonly property color scrim: pick("#59000000", "#99000000")
     // Shape
     readonly property int radiusCard: 18
     readonly property int radiusItem: 10
-    // Type
+
+    // Type: DM Sans and JetBrains Mono ship with LocoBrain (src/qml/fonts,
+    // SIL Open Font License, licence files beside them), so the app looks
+    // the same whether or not they are installed. Fixed weights cut from the
+    // upstream variable fonts.
     readonly property string font: "DM Sans"
     readonly property string mono: "JetBrains Mono"
+    readonly property list<FontLoader> fonts: [
+        FontLoader { source: Qt.resolvedUrl("fonts/DMSans-Regular.ttf") },
+        FontLoader { source: Qt.resolvedUrl("fonts/DMSans-Medium.ttf") },
+        FontLoader { source: Qt.resolvedUrl("fonts/DMSans-SemiBold.ttf") },
+        FontLoader { source: Qt.resolvedUrl("fonts/DMSans-Bold.ttf") },
+        FontLoader { source: Qt.resolvedUrl("fonts/DMSans-Italic.ttf") },
+        FontLoader { source: Qt.resolvedUrl("fonts/JetBrainsMono-Regular.ttf") },
+        FontLoader { source: Qt.resolvedUrl("fonts/JetBrainsMono-Bold.ttf") }
+    ]
 }

@@ -60,6 +60,8 @@ QtObject {
     property string gatewayDefaultModel: "" // AI Gateway's own default
     readonly property bool gatewayReady: gateway === "ready"
     readonly property string defaultModel: backend ? backend.defaultModel : ""
+    readonly property string themeMode: backend ? backend.theme : "light"
+    function chooseTheme(mode) { call(backend.chooseTheme(mode), function () {}) }
 
     function hasModel(id) {
         for (let i = 0; i < models.length; i++) if (models[i].id === id) return true

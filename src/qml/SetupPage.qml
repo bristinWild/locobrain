@@ -33,9 +33,9 @@ Rectangle {
         Layout.fillWidth: true
         implicitHeight: stepRow.implicitHeight + 36
         radius: page.theme.radiusCard
-        color: state_ === "later" ? "#FBFBFB" : page.theme.surface
+        color: state_ === "later" ? page.theme.codeBg : page.theme.surface
         border.width: state_ === "current" ? 1.5 : 1
-        border.color: state_ === "current" ? page.theme.text : state_ === "later" ? "#DADADA" : page.theme.border
+        border.color: state_ === "current" ? page.theme.text : state_ === "later" ? page.theme.laterBorder : page.theme.border
 
         RowLayout {
             id: stepRow
@@ -47,11 +47,11 @@ Rectangle {
                 width: 30; height: 30; radius: 15
                 color: step.state_ === "done" ? page.theme.accent : step.state_ === "current" ? page.theme.text : "transparent"
                 border.width: step.state_ === "later" ? 1 : 0
-                border.color: "#D0D0D0"
+                border.color: page.theme.laterRing
                 Text {
                     anchors.centerIn: parent
                     text: step.state_ === "done" ? "✓" : String(step.number)
-                    color: step.state_ === "later" ? page.theme.textSecondary : "#FFFFFF"
+                    color: step.state_ === "later" ? page.theme.textSecondary : step.state_ === "done" ? page.theme.accentText : page.theme.primaryText
                     font.family: page.theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
                 }
             }
@@ -83,7 +83,7 @@ Rectangle {
                         text: step.body
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        color: step.state_ === "later" ? page.theme.textSecondary : "#5C5C5C"
+                        color: step.state_ === "later" ? page.theme.textSecondary : page.theme.textMuted
                         font.family: page.theme.font; font.pixelSize: 13
                     }
                 }
@@ -124,7 +124,7 @@ Rectangle {
                     text: page.step2Done
                           ? "AI Gateway is connected to a model on this device. Pick a default and start chatting."
                           : "LocoBrain runs AI on your own machine through AI Gateway. Finish these steps once, then start chatting."
-                    color: "#5C5C5C"; font.family: page.theme.font; font.pixelSize: 14
+                    color: page.theme.textMuted; font.family: page.theme.font; font.pixelSize: 14
                 }
             }
 
@@ -171,6 +171,8 @@ Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; anchors.rightMargin: 12
                                 text: "Copy"; color: copyMouse.containsMouse ? page.theme.text : page.theme.textSoft
                                 font.family: page.theme.font; font.pixelSize: 12
+                                Accessible.role: Accessible.Button; Accessible.name: "Copy command"
+                                Accessible.onPressAction: page.copyRequested(page.pullCommand)
                                 MouseArea { id: copyMouse; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: page.copyRequested(page.pullCommand) }
                             }
@@ -178,7 +180,7 @@ Rectangle {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: cmd.implicitHeight + 24
-                            color: "#FBFBFB"
+                            color: page.theme.codeBg
                             radius: 12
                             Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 12; color: parent.color }
                             TextEdit {
@@ -187,7 +189,7 @@ Rectangle {
                                 text: page.pullCommand
                                 readOnly: true; selectByMouse: true
                                 textFormat: TextEdit.PlainText
-                                color: page.theme.textBody; selectionColor: "#CFE9D9"
+                                color: page.theme.textBody; selectionColor: page.theme.selection
                                 font.family: page.theme.mono; font.pixelSize: 13
                             }
                         }
@@ -197,6 +199,8 @@ Rectangle {
                     visible: page.step1Done && !page.step2Done
                     text: page.showModelHelp ? "Hide model advice" : "Which model should I pick?"
                     color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13; font.underline: true
+                    Accessible.role: Accessible.Button; Accessible.name: text
+                    Accessible.onPressAction: page.showModelHelp = !page.showModelHelp
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.showModelHelp = !page.showModelHelp }
                 }
                 Text {
@@ -269,7 +273,7 @@ Rectangle {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: "Your projects and chats are saved on this device only. LocoBrain sends nothing to the internet, and it only uses models that run on this device."
-                        color: "#5C5C5C"; font.family: page.theme.font; font.pixelSize: 13
+                        color: page.theme.textMuted; font.family: page.theme.font; font.pixelSize: 13
                     }
                 }
             }

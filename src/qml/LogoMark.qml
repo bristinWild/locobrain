@@ -8,7 +8,7 @@ Rectangle {
     property int size: 30
     width: size; height: size
     radius: round ? size / 2 : size * 0.3
-    color: theme.text
+    color: theme.logoTile
 
     Rectangle {
         anchors.centerIn: parent
