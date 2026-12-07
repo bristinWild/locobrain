@@ -26,7 +26,7 @@ QtObject {
     }
 
     // ── Navigation ───────────────────────────────────────────────────────────
-    property string page: "home"            // home | project | chat | settings
+    property string page: "home"            // home | project | chat | settings | setup | map
     property string selectedProjectId: ""
     readonly property var currentProject: {
         for (let i = 0; i < projects.length; i++)
@@ -184,11 +184,14 @@ QtObject {
     // ── Projects ─────────────────────────────────────────────────────────────
     function openProject(id) {
         leaveChat()
-        if (selectedProjectId !== id) { conversations = []; sources = [] }
+        if (selectedProjectId !== id) { conversations = []; sources = []; facts = [] }
         selectedProjectId = id
         page = "project"
         refreshConversations()
         refreshSources()
+        refreshFacts()
+        // Its folders are re-checked quietly (2.3: automatic refresh).
+        if (ready) quiet(backend.projectOpened(id))
     }
 
     function createProject(name, done) {
@@ -387,7 +390,7 @@ QtObject {
 
     // The first project can open before the backend is ready: load its chats
     // once it is.
-    onReadyChanged: if (ready && selectedProjectId) { refreshConversations(); refreshSources() }
+    onReadyChanged: if (ready && selectedProjectId) { refreshConversations(); refreshSources(); refreshFacts() }
 
     // ── AI Gateway ───────────────────────────────────────────────────────────
     // Check again: the backend shows "checking" and answers in gatewayJson.
@@ -427,6 +430,9 @@ QtObject {
     //  removed, skipped, passages, error}
     readonly property var importState: parse(backend ? backend.importJson : "") || ({})
     readonly property bool importing: importState.state === "scanning" || importState.state === "reading"
+    // A quiet automatic refresh (2.3): no progress bar, a toast only if
+    // something changed.
+    readonly property bool importingVisibly: importing && !importState.auto
     property string lastImportState: ""
     onImportStateChanged: {
         var st = importState
@@ -434,6 +440,12 @@ QtObject {
         lastImportState = String(st.state || "")
         if (st.projectId && st.projectId === selectedProjectId && st.state !== was) refreshSources()
         if (was !== "scanning" && was !== "reading") return   // only report imports seen running
+        if (st.auto) {
+            var n = (st.added || 0) + (st.updated || 0) + (st.removed || 0)
+            if (st.state === "done" && n > 0)
+                notice("“" + st.title + "” changed on disk: " + n + " file" + (n === 1 ? "" : "s") + " updated in memory", false)
+            return
+        }
         if (st.state === "done") {
             var parts = []
             if (st.added) parts.push(st.added + " added")
@@ -499,4 +511,81 @@ QtObject {
         : meaningState === "error" ? "Keyword search · meaning search paused"
         : "Checking for meaning search…"
     function checkEmbeddings() { if (ready) quiet(backend.checkEmbeddings()) }
+
+    // ── Remembered facts (2.3) ───────────────────────────────────────────────
+    // The open project's facts: candidates (to review) first, then active:
+    // [{id, text, status: candidate | active, origin: user | answer | manual,
+    //   conversationId, messageId, createdAt, updatedAt}]
+    property var facts: []
+    readonly property int factCount: currentProject ? (currentProject.factCount || 0) : 0
+    readonly property int candidateCount: currentProject ? (currentProject.candidateCount || 0) : 0
+    readonly property string learningMode: currentProject ? String(currentProject.learning || "review") : "review"
+    function refreshFacts() {
+        var pid = selectedProjectId
+        if (!ready || !pid || !backend) { facts = []; return }
+        quiet(backend.listFacts(pid), function (v) { if (store.selectedProjectId === pid) store.facts = v.facts || [] })
+    }
+    // New candidates or facts (learning, review elsewhere): reload the list.
+    onFactCountChanged: refreshFacts()
+    onCandidateCountChanged: refreshFacts()
+
+    function addFact(text, done) {
+        call(backend.addFact(selectedProjectId, text), function () {
+            store.refreshFacts()
+            store.notice("Remembered", false)
+            if (done) done(true, "")
+        }, function (err) { if (done) done(false, err); else store.notice(err, true) })
+    }
+    function updateFact(id, text, done) {
+        call(backend.updateFact(id, text), function () {
+            store.refreshFacts()
+            if (done) done(true, "")
+        }, function (err) { if (done) done(false, err); else store.notice(err, true) })
+    }
+    function acceptFact(id) { call(backend.setFactStatus(id, "active"), function () { store.refreshFacts() }) }
+    function rejectFact(id) { call(backend.setFactStatus(id, "rejected"), function () { store.refreshFacts() }) }
+    function forgetFact(id) { call(backend.deleteFact(id), function () { store.refreshFacts(); store.notice("Forgotten", false) }) }
+    function setLearning(mode) {
+        var pid = selectedProjectId
+        call(backend.setProjectLearning(pid, mode), function () {
+            store.notice(mode === "off" ? "LocoBrain won't learn from chats in this project"
+                         : mode === "auto" ? "LocoBrain remembers what you tell it; facts from answers wait for you"
+                         : "LocoBrain will ask before remembering", false)
+        })
+    }
+
+    // The learning step after an answer (backend.learnJson).
+    readonly property var learn: parse(backend ? backend.learnJson : "") || ({})
+    property double lastLearnSeq: 0
+    onLearnChanged: {
+        var l = learn
+        if (!l.seq || l.seq <= lastLearnSeq) return
+        lastLearnSeq = l.seq
+        if (l.state !== "done") return
+        if (l.remembered > 0)
+            notice("Remembered " + l.remembered + " thing" + (l.remembered === 1 ? "" : "s") + " you said"
+                   + (l.added > 0 ? " · " + l.added + " to review" : ""), false)
+        else if (l.added > 0)
+            notice("LocoBrain learned " + l.added + " thing" + (l.added === 1 ? "" : "s") + " to review in the project", false)
+    }
+
+    // ── Memory map (2.3) ─────────────────────────────────────────────────────
+    property string mapFocus: ""            // a note or file to show first ("" = none)
+    property string mapReturnPage: "project"
+    function openMap(sourceId) {
+        if (!selectedProjectId) return
+        if (page !== "map") mapReturnPage = page === "chat" ? "chat" : "project"
+        mapFocus = sourceId || ""
+        page = "map"
+    }
+    function closeMap() {
+        mapFocus = ""
+        page = mapReturnPage === "chat" && conversation ? "chat" : "project"
+    }
+    function memoryMap(projectId, done) {
+        call(backend.memoryMap(projectId), function (v) { done(v, "") }, function (err) { done(null, err) })
+    }
+    function sourcePassages(sourceId, done) {
+        quiet(backend.sourcePassages(sourceId), function (v) { done(v.passages || []) })
+    }
 }

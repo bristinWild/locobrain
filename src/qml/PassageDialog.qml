@@ -13,6 +13,8 @@ Popup {
     function show(p) { passage = p || {}; open() }
 
     readonly property bool isFile: passage.kind === "file"
+    readonly property bool isFact: passage.kind === "fact"
+    signal mapRequested(string sourceId)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -30,14 +32,14 @@ Popup {
         spacing: 10
         Text {
             Layout.fillWidth: true
-            text: (dlg.passage.n ? "[" + dlg.passage.n + "]  " : "") + (dlg.passage.label || "")
+            text: dlg.isFact ? "Remembered" : (dlg.passage.n ? "[" + dlg.passage.n + "]  " : "") + (dlg.passage.label || "")
             textFormat: Text.PlainText
             wrapMode: Text.WrapAnywhere
             color: dlg.theme.text; font.family: dlg.theme.font; font.pixelSize: 16; font.weight: Font.DemiBold
         }
         Text {
             Layout.fillWidth: true
-            text: dlg.isFile ? "From the folder “" + (dlg.passage.title || "") + "”" : "From a note"
+            text: dlg.isFact ? "A fact LocoBrain remembers for this project" : dlg.isFile ? "From the folder “" + (dlg.passage.title || "") + "”" : "From a note"
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: dlg.theme.textSecondary; font.family: dlg.theme.font; font.pixelSize: 13
@@ -75,11 +77,12 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: "Saved with the answer, so it shows what the model was given even if the file changes later."
-                visible: !!dlg.passage.n
+                visible: !!dlg.passage.n || dlg.isFact
                 wrapMode: Text.Wrap
                 color: dlg.theme.textSecondary; font.family: dlg.theme.font; font.pixelSize: 12
             }
-            Item { Layout.fillWidth: true; visible: !dlg.passage.n }
+            Item { Layout.fillWidth: true; visible: !dlg.passage.n && !dlg.isFact }
+            PillButton { theme: dlg.theme; small: true; text: "Show on map"; visible: !dlg.isFact && !!dlg.passage.sourceId; onClicked: { dlg.close(); dlg.mapRequested(dlg.passage.sourceId) } }
             PillButton { theme: dlg.theme; small: true; text: "Copy"; onClicked: dlg.copyRequested(dlg.passage.text || "") }
             PillButton { theme: dlg.theme; small: true; kind: "primary"; text: "Close"; onClicked: dlg.close() }
         }

@@ -65,7 +65,7 @@ Rectangle {
             delegate: Column {
               id: entry
               required property var modelData
-              readonly property bool open: side.store.selectedProjectId === modelData.id && (side.store.page === "project" || side.store.page === "chat")
+              readonly property bool open: side.store.selectedProjectId === modelData.id && (side.store.page === "project" || side.store.page === "chat" || side.store.page === "map")
               width: list.width
               spacing: 2
 

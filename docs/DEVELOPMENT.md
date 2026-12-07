@@ -2,7 +2,7 @@
 
 The working document for building LocoBrain. The product design lives in [README.md](../README.md) (V1 design); this guide says **what we build, in what order, how, and how we know it's done**. Update it as decisions are made.
 
-> **Current phase: Phase 1, the chat interface and the Basecamp app UI.** Memory, retrieval, MCP and sync come later (section 9).
+> **Current phase: Phase 2, memory.** 0.2.2 has sources and keyword search (2.1), meaning search (2.2), remembered facts and self-learning (2.3), automatic refresh of imported folders, and the memory map. Paused here on purpose (2026-12-07); encryption, Logos Storage/Delivery and the agent features come next (section 9).
 
 ---
 
@@ -193,6 +193,30 @@ Added by migration 2; follows README §6.
 - **A turn starts at once** (`begin_turn` stores the question and the empty answer); if the project has vectors and the question has at least 2 searchable words, the question is embedded on its own thread (up to 30 s, cancellable) while `streamJson` says `stage: "searching"` and the view shows *Searching memory…*; then `prepare_turn` searches memory, builds the prompt, saves the citations, and the answer starts. Found in Basecamp testing (2026-12-07): with a 4 s limit on the backend thread every question timed out, because Ollama unloads the embedding model to load the chat model and needs a few seconds to load it again. Stop, deleting the chat or project, and closing the app all end the searching phase at once. Vector search is brute force over the project's vectors (a few thousand passages take milliseconds), keeping those above a similarity floor (0.45 for nomic). Keyword and meaning results are fused with reciprocal rank fusion (k = 60), then picked as before. Any failure falls back to keyword search, never to an error.
 - State for the view: `embedJson` (`checking`, `offline`, `noModel`, `indexing`, `ready`, `error`). Logs: state changes with model names and counts, never text.
 
+### Memory schema (3, from 2.3)
+Added by migration 3.
+
+| Table / column | Content |
+|---|---|
+| `projects.learning` | `off` / `review` (default) / `auto`: what happens to facts learned from chats |
+| `sources.file_size`, `sources.mtime` | A file's size and modification time when last read, so a refresh can skip it without reading |
+| `facts` | id, project_id, text (≤ 500 chars), status (`candidate` / `active` / `rejected`), origin (`user` / `answer` / `manual`), conversation_id (set null when the chat is deleted), message_id, embedding, embedding_model, created_at, updated_at. Deleting the project deletes its facts. |
+
+**Automatic refresh** (backend `queueAutoRefresh` / `runAutoRefresh`): every imported folder is re-checked every 5 minutes, and a project's folders when it is opened (`projectOpened`, at most once a minute per project). A file whose size, modification time and splitter version haven't changed is skipped without being read, so a quiet check of the Forumer repo reads nothing. Quiet checks run one at a time like any import, never show progress, and only say something (a toast, a log line) when files changed. A manual Import or Refresh stops a quiet check and takes over; stale progress from the stopped one is ignored (`importSeq_`). Folders that no longer exist are skipped, not removed.
+
+**Remembered facts and self-learning** (2.3, `locobrain_core/facts.*`, backend `learnLoop`):
+- After each **complete** answer, a background thread asks a chat model in **Ollama directly** (`POST /api/chat`, `stream: false`, temperature 0) for up to 3 facts worth keeping, given the question, the answer, the passages it cited and the facts already known. Not through AI Gateway: its `Gateway` runs one job at a time, so learning would queue behind (or block) the user's next answer. Same loopback-only client as meaning search; the model is the one that wrote the answer if Ollama has it, else the first installed chat model (embedding models skipped).
+- The model answers with `USER:` lines (something the user said) and `SOURCES:` lines (something the cited passages say). **Checks before anything is kept** (`vet_learned`): at least 60% of a fact's words must appear in the user's message (USER) or in the cited passages (SOURCES); questions, too short or too long lines, and duplicates of any known fact (also rejected ones) are dropped. So an answer's guess never becomes a fact on its own.
+- **Modes per project:** *Off*; *Ask me first* (default: everything waits as a candidate on the project page: Accept, Edit, Reject; rejected facts are never proposed again); *Automatically* (what the user said becomes active at once; facts from sources still wait for review).
+- **Remember this** on any answer, and **+ Fact** on the project page, add an active fact written by the user.
+- Active facts are embedded like passages and picked per question (shared words, plus meaning when on; 400 tokens, 8 at most); they go into the prompt as "Remembered about this project (confirmed by the user)" ahead of the passages, and show in the answer's sources as ★ chips.
+- State for the view: `learnJson` (`learning` / `done` / `error`, with counts); the view shows a toast when something was added. Logs: counts and the model name, never the facts.
+
+**Memory map** (`locobrain_core/map.*`, slot `memoryMap`): a picture of a project's memory, opened from the Memory card (**Map**), from a source row (that note or folder), or from a passage (**Show on map**).
+- With meaning search on, each note or file is the mean of its passage vectors; documents are grouped with spherical k-means (k ≈ √(n / 2.5), 1 to 9, fixed seed so the map is the same each time) and each group is named by its most distinctive words (two, not shared with a bigger group; filler, code noise and very long words left out). Each document links to its two closest neighbours above 0.55 similarity; groups link where their documents do. Without vectors, documents are grouped by top folder (notes together) and there are no links.
+- Layout in the core: groups placed by a small force simulation (linked ones pulled together, none overlapping), documents on a sunflower ring inside their group around the name, active facts placed in the group they're closest to. At most 600 documents (the rest counted in `hiddenDocs`).
+- The view (`MapPage.qml`) draws groups as blobs (`QtQuick.Shapes`), links on one Canvas and documents and facts as items, all in screen space; pan by dragging, zoom with the wheel, a pinch or the buttons. Clicking a group lists its words and documents; a document shows its neighbours and its passages (`sourcePassages`), each opening the passage view; a folder outlines its files. Takes milliseconds for the Forumer repo (157 files).
+
 Rules:
 - **Migrations:** numbered, forward-only, run at startup in a transaction; `meta.schema_version` records the current one.
 - **Streaming writes:** create the assistant row as `streaming`, append chunks in memory, write the final text once (and periodically, e.g. every 2 s, so a crash loses little). On startup, any row still `streaming` becomes `stopped`.
@@ -209,13 +233,14 @@ Rules:
 | Property | Content |
 |---|---|
 | `appVersion`, `ready`, `status`, `dataPath` | Startup state and where the database is |
-| `projectsJson` | Every project, most recently active first (with `chatCount`; `sourceCount`, `passageCount` from 2.1) |
+| `projectsJson` | Every project, most recently active first (with `chatCount`; `sourceCount`, `passageCount` from 2.1; `learning`, `factCount`, `candidateCount` from 2.3) |
 | `defaultModel` | LocoBrain's default chat model, `""` = AI Gateway's choice (1.5; saved in the `settings` table) |
 | `gatewayJson` | AI Gateway as the backend sees it (1.7): `{state, models, remoteCount, connectorCount, gatewayDefault, diag}`; `""` until the first check |
 | `streamJson` | The answer being written, or the last one that ended (1.7): `{messageId, conversationId, content, model, status, error}`; from 2.2 also `stage` (`"searching"` while the question is matched against memory) and `citations` (the answer's memory passages, which startTurn no longer returns) |
 | `theme` | `light` (default), `dark` or `system` (1.6; saved in the `settings` table) |
 | `embedJson` | Meaning search (2.2): `{state: checking / offline / noModel / indexing / ready / error, model, done, total, address, error}` |
-| `importJson` | The folder import running, or the last one that ended (2.1): `{projectId, sourceId, title, state, filesTotal, filesDone, added, updated, unchanged, removed, skipped, passages, error}` |
+| `importJson` | The folder import running, or the last one that ended (2.1): `{projectId, sourceId, title, state, filesTotal, filesDone, added, updated, unchanged, removed, skipped, passages, error}`; `auto` (2.3) is true for a quiet automatic refresh |
+| `learnJson` | The last learning step (2.3): `{projectId, conversationId, messageId, state: learning / done / error, added, remembered, error, seq}` |
 
 **Slots**
 | Slot | Does |
@@ -235,6 +260,11 @@ Rules:
 | `browseFolder(path)` | LocoBrain's folder picker: the folders inside `path` (Basecamp apps can't open the system dialog) (2.1) |
 | `searchMemory(projectId, query)` | What a chat turn would find (2.1; keywords + meaning from 2.2) |
 | `checkEmbeddings()` | Looks for Ollama and an embedding model now (2.2) |
+| `projectOpened(projectId)` | The view opened a project: its folders are re-checked quietly (2.3) |
+| `listFacts(projectId)`, `addFact`, `updateFact`, `setFactStatus(id, active/rejected)`, `deleteFact` | Remembered facts (2.3) |
+| `setProjectLearning(projectId, off/review/auto)` | Learning from chats for one project (2.3) |
+| `memoryMap(projectId)` | The memory map: topics, documents, links, facts and their layout (2.3) |
+| `sourcePassages(sourceId)` | A note's or file's passages in order, first 40 (2.3, for the map) |
 
 **How a turn flows**
 1. The view calls `startTurn`. The backend (`locobrain_core::start_turn`) stores the question and a placeholder answer and assembles the prompt: system text, project instructions, the project's memory passages for the question (2.1, saved on the answer as its citations), the history that fits.
@@ -318,10 +348,12 @@ locobrain/
 │       ├── fonts/               DM Sans, JetBrains Mono (OFL) (1.6)
 │       ├── MemoryCard.qml       the project's memory: sources, import progress, search (2.1)
 │       ├── ImportFolderDialog.qml, NoteDialog.qml, PassageDialog.qml   (2.1)
+│       ├── FactsCard.qml        remembered facts and the learning mode (2.3)
+│       ├── MapPage.qml          the memory map (2.3)
 │       ├── PillButton.qml, ModelPicker.qml, Toast.qml
 │       └── TextPromptDialog.qml, ConfirmDialog.qml
 ├── lib/locobrain_core/          C++20 + SQLite; no Qt
-│   ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info, memory, importer, ollama
+│   ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info, memory, importer, ollama, facts, map
 │   ├── src/
 │   └── tests/
 ├── contracts/
@@ -376,10 +408,10 @@ Decided 2026-12-07: LocoBrain 0.1.3 (tag `v0.1.3`) is the Phase 1 release, chat 
 | # | Milestone | Done when |
 |---|---|---|
 | **2.1** ✅ (Basecamp 0.4.1, 2026-12-07; search re-ranked after testing) | **Sources and keyword memory** | A project has a Memory section: add notes, import a folder or repo (own folder browser; text and code files only; `.gitignore`, `.git`, `node_modules`, build outputs skipped; size limits), refresh and delete. Files are split into passages indexed with SQLite FTS5. Each chat turn searches the project's memory and puts the best passages in the prompt; answers show the sources they used, and a source opens the passage. Search box in the Memory section. Import runs in the background with progress and Cancel. |
-| **2.2** (built 2026-12-07, testing in Basecamp) | **Meaning search** | If Ollama has an embedding model (`nomic-embed-text`), passages are embedded in the background and search combines meaning and keywords (reciprocal rank fusion). Without it, keyword search as in 2.1, and Settings says how to turn meaning search on. `embedding_model` stored per passage; switching model re-embeds. |
-| **2.3** | **Remembered facts** | After each answer the model proposes facts worth keeping; they wait in a review list (accept, edit, reject). "Remember this" on any message. Accepted facts go into every prompt of that project ahead of passages. Facts keep their source (which chat, which message). |
+| **2.2** ✅ (Basecamp 0.4.1, 2026-12-07) | **Meaning search** | If Ollama has an embedding model (`nomic-embed-text`), passages are embedded in the background and search combines meaning and keywords (reciprocal rank fusion). Without it, keyword search as in 2.1, and Settings says how to turn meaning search on. `embedding_model` stored per passage; switching model re-embeds. |
+| **2.3** (built 2026-12-07, testing in Basecamp; 0.2.2) | **Remembered facts, self-learning, automatic refresh, memory map** | After each answer a local model proposes facts, checked against what the user said and the cited passages; per project: off, ask first (review list: accept, edit, reject) or automatic. "Remember this" on any answer. Accepted facts go into prompts ahead of passages and show in sources. Facts keep their source (which chat, which message). Imported folders refresh by themselves (every 5 minutes and when a project opens). The memory map (pulled forward from 2.5): topics found by meaning, documents, links, facts. |
 | **2.4** | **Encryption at rest** | The database is SQLCipher; the key lives in the OS keychain (macOS Keychain, Linux Secret Service), with an optional passphrase instead. The existing database is encrypted on first start (copy, verify, swap). Settings shows the state. |
-| **2.5** | **Memory browser and graph** | Browse, edit and delete sources and facts; deleting a source removes what came from it. Entities and relations are extracted with the facts; a simple graph view per project. |
+| **2.5** | **Memory browser and graph** | Browse, edit and delete sources and facts; deleting a source removes what came from it. Entities and relations are extracted with the facts and added to the map (2.3 has topics and documents, not entities). |
 | **2.6** | **Backup to Logos Storage** | Back up a project: encrypted snapshot (key never leaves the device) uploaded with `advertise=false`; CID and time recorded; "latest" published under a name. Restore from a CID or name on any machine with the key. `storage_module` is optional: without it, the button explains what to install. |
 | **2.7** | **Sync over Logos Delivery** | Link another device: after a backup, LocoBrain announces the new CID on the project's private channel; the other device fetches it from Logos Storage and merges. Payloads are encrypted for the linked devices only. Then: share a project read-only with a peer the same way. |
 
@@ -464,6 +496,17 @@ Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama m
 
 **Testing 2.2 in Basecamp:** `ollama pull nomic-embed-text`, build and install (0.2.1). Settings → **Meaning search** goes *Preparing…* then *On*; the memory card says *Meaning search on*. Press **Refresh** on an imported folder once (re-splits it with heading chains, then re-embeds). Ask something in different words from the files ("how do posts reach other people?"): the answer first shows *Searching memory…*. In the log: `meaning search on: nomic-embed-text:latest, N passage(s)` and `turn started …, N memory passage(s) (keywords + meaning)`. Stop Ollama: the card says keyword search, chat still works.
 
+**2.3 facts, auto-refresh and map, checked before hand-off (2026-12-07):** `locobrain_core` tests (1,465 checks; new: migration 3, fact storage and dedup, picking facts for a question, the learning prompt, parsing model replies (tags, bullets, quotes, `[n]` markers, questions, length), vetting against the user's words and the sources, the chat-model choice, `/api/chat` against the fake server, `\u` escapes; unchanged files not read on refresh while a same-size change still is; the map by meaning and by folder, names, links, fact placement, no overlaps, same layout twice, the cap) with sanitizers and `-Werror`, and clang `-Wall -Wextra`; the backend smoke test against a fake Ollama (learning in review, auto and off; guards; accepted facts in the prompt and the citations; Remember, duplicates, edit, forget; quiet refresh on project open; a manual refresh taking over; the map and a file's passages); the QML harness (project page with facts in every mode, accept/reject, Remember this, the map in light and dark, topic, document and folder selection, Show on map, back).
+
+**Testing 2.3 in Basecamp:** build and install (0.2.2). Have a chat model and `nomic-embed-text` in Ollama.
+1. *Auto-refresh:* open the project (log: nothing, or `auto-refresh done (…): N added, N updated …` if files changed). Edit a file in the imported folder, wait up to 5 minutes or reopen the project: a toast says what changed.
+2. *Learning, Ask me first:* ask something and state a fact in the question ("we picked SQLite for local storage, why?"). After the answer, the log shows `learned from answer … with <model>: N proposed, N kept, N to review`; the project page lists it under *to review*. Accept one, reject one.
+3. *Automatically:* switch the mode, say something new; it shows as remembered without review. *Off:* nothing is learned.
+4. *Remember this* under an answer; *+ Fact* on the project page. Ask a question the fact answers: the answer shows a ★ source.
+5. *Map:* **Map** on the Memory card (log: `memory map: meaning, N topic(s) …`). Click a topic, a document, a passage. Click the folder row on the project page (its files outlined); from a chat source, *Show on map*.
+
+**2.3 after the first Basecamp test (2026-12-07):** learning ran but kept nothing (`0 proposed`). qwen2.5:3b copied the user's question as its `USER:` line ("we picked SQLite for local storage, why?", dropped as a question) and wrote `SOURCES:` as a heading over `- **Label**: text` bullets (dropped as untagged). The parser now cuts a short question tail off a statement, lets a bare `USER:` / `SOURCES:` line tag the lines under it, and drops bold labels; the prompt asks for statements and shows the one-line format. That reply now gives three facts, all passing the checks. The map: a click on a document also reached the topic and the map behind it, so the selection was cleared at once (green links and side panel gone); one MouseArea now owns pan and click, and a click is matched in map coordinates (fact, then document, then the round topic blob). The QML harness now clicks with a real mouse.
+
 **CI (1.7, `.github/workflows/ci.yml`).** On every push to `main` and every pull request:
 1. **Tests** (Ubuntu, plain apt packages, `LOCOBRAIN_NO_NIX=1`): `tests/markdown.test.js`, `scripts/test-core.sh`, `scripts/test-backend.sh`.
 2. **Package** on macOS (Apple silicon, variant `darwin-arm64`) and Linux (x86_64, variant `linux-amd64`): `nix build .#lgx-portable` with Logos' binary cache read-only (`logos-co/setup-nix-cache-action`, no tokens), then checks the `.lgx` holds the backend module and its variant, and uploads `locobrain-<version>-<variant>.lgx` plus a `.sha256` as run artifacts.
@@ -505,6 +548,10 @@ To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1
 | 2026-12-06 | ~~Model client in QML (`GatewayClient.qml`, `logos.callModuleAsync`)~~ superseded in 1.7 | AI Gateway's source isn't published, so no typed C++ wrapper at the time; this is how AI Gateway's own view calls the core |
 | 2026-12-06 | Every LocoBrain request sends `minPrivacy: "local"` | The core never routes below the requested tier, so this enforces local-only |
 | 2026-12-06 | Embeddings (Phase 2) from Ollama directly | AI Gateway core 0.1.10 has no embedding method |
+| 2026-12-07 | Self-learning (2.3) calls Ollama's `/api/chat` directly, in the background | AI Gateway runs one job at a time: learning through it would hold up the next answer. Still local-only (loopback) |
+| 2026-12-07 | Learned facts are kept only if the user's words or the cited passages back them | Small local models invent; a fact must be traceable |
+| 2026-12-07 | Memory map built from passage vectors (topics), not entity extraction; entities later (2.5) | Works today with no extra model calls; same picture each time |
+| 2026-12-07 | Imported folders refresh by themselves (5 min, project open), skipping files by size and time | Self-learning needs memory that keeps up; checking without reading is cheap |
 | 2026-12-06 | UI built from QtQuick primitives (Rectangle/TextInput/TextEdit) plus Popup/ScrollBar from QtQuick.Controls, not styled Controls | Basecamp 0.4.1 limits apps to a set list of Qt modules and the native macOS style rejects customised backgrounds; AI Gateway's view uses the same set |
 | 2026-12-06 | QML checked with `qmllint` and rendered offscreen against a fake backend (PySide6) before every hand-off | Catches binding/scope bugs before a Nix build |
 | 2026-12-06 | **UI design approved**: light theme, black pill buttons, green accent, details panel (see section 6) | Matches the reference style Bristin chose |
@@ -534,7 +581,8 @@ To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1
 | Does AI Gateway expose embeddings? | Phase 2 | No (core 0.1.10); use Ollama directly (2.2) |
 | Default chat model for typical laptops | 1.4 | Dev uses `qwen2.5:0.5b`; LocoBrain uses whatever local model the project or AI Gateway picks (decisions log). A recommendation for users goes in the 1.5 setup screen |
 | Encryption key: passphrase, OS keychain or Keycard? | 2.4 | Leaning OS keychain by default, passphrase optional; Keycard later |
-| Memory capture: automatic with review vs explicit save | 2.3 | Both: proposed facts wait for review, plus "Remember this" |
+| Memory capture: automatic with review vs explicit save | 2.3 | Both: per project off / review / automatic, plus "Remember this" |
+| Which small model learns facts best (qwen2.5:3b vs smaller) | 2.3 | Open: try in Basecamp; the checks stop bad facts either way |
 | Can a Basecamp module run in the background and open a socket/port? | Phase 3 | Open |
 | How do Basecamp modules identify callers? | Phase 3 | Open |
 | logos-module-builder version to pin (Basecamp 0.4.1) | 1.1 | 0.3.2, same as Forumer 0.3.0 (builds for Basecamp 0.4) |

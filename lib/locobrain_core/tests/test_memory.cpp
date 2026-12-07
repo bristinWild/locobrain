@@ -107,7 +107,7 @@ struct FakeClock {
 void test_notes_and_search() {
   FakeClock clock;
   Store s(":memory:", clock.fn());
-  CHECK_EQ(current_schema_version(s.db()), 2);
+  CHECK_EQ(current_schema_version(s.db()), latest_schema_version());
   auto forumer = s.create_project("Forumer");
   auto other = s.create_project("Other");
 

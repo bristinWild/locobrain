@@ -193,7 +193,7 @@ Popup {
             PillButton {
                 theme: dlg.theme; kind: "primary"
                 text: dlg.busy ? "Starting…" : "Import this folder"
-                enabled: !dlg.busy && !dlg.store.importing && pathField.text.trim().length > 0
+                enabled: !dlg.busy && !dlg.store.importingVisibly && pathField.text.trim().length > 0
                 onClicked: dlg.submit()
             }
         }

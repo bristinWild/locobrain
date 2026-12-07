@@ -33,12 +33,13 @@ Project read_project(const Stmt& st) {
   p.created_at = st.integer(5);
   p.updated_at = st.integer(6);
   p.conversation_count = static_cast<int>(st.integer(7));
+  p.learning = st.text(8);
   return p;
 }
 
 constexpr const char* kProjectColumns =
     "p.id, p.name, p.instructions, p.default_model, p.privacy_mode, p.created_at, p.updated_at, "
-    "(SELECT COUNT(*) FROM conversations c WHERE c.project_id = p.id)";
+    "(SELECT COUNT(*) FROM conversations c WHERE c.project_id = p.id), p.learning";
 
 Message read_message(const Stmt& st) {
   Message m;
@@ -133,6 +134,12 @@ void Store::set_project_model(const std::string& id, const std::optional<std::st
       .bind(3, now())
       .run();
   if (db_.changes() == 0) throw StoreError("project not found");
+}
+
+void Store::set_project_learning(const std::string& id, const std::string& mode) {
+  if (mode != "off" && mode != "review" && mode != "auto") throw StoreError("Unknown learning mode");
+  require_project(id);
+  db_.prepare("UPDATE projects SET learning = ?2 WHERE id = ?1").bind(1, id).bind(2, mode).run();
 }
 
 void Store::delete_project(const std::string& id) {

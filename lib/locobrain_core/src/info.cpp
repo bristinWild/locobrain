@@ -4,7 +4,7 @@
 
 namespace locobrain_core {
 
-const char* engine_name() { return "locobrain_core schema 2"; }
+const char* engine_name() { return "locobrain_core schema 3"; }
 
 int schema_version() { return latest_schema_version(); }
 

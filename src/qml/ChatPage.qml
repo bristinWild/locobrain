@@ -17,6 +17,7 @@ Rectangle {
     signal copyRequested(string text)
     signal linkRequested(string url)
     signal passageRequested(var passage)
+    signal rememberRequested(string text)
 
     color: theme.surface
 
@@ -191,6 +192,7 @@ Rectangle {
                             onRetryRequested: page.store.retry(messageId)
                             onSetupRequested: page.store.openSetup()
                             onCitationRequested: function (passage) { page.passageRequested(passage) }
+                            onRememberRequested: function (text) { page.rememberRequested(text) }
                         }
 
                         // Empty chat

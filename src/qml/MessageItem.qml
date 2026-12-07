@@ -29,6 +29,7 @@ Item {
     signal retryRequested()
     signal setupRequested()
     signal citationRequested(var passage)
+    signal rememberRequested(string text)
     readonly property var sources: {
         if (mine || !citations) return []
         try { var v = JSON.parse(citations); return Array.isArray(v) ? v : [] } catch (e) { return [] }
@@ -177,7 +178,7 @@ Item {
                         color: chipMouse.containsMouse ? msg.theme.hover : msg.theme.surface
                         border.color: msg.theme.borderControl
                         Accessible.role: Accessible.Button
-                        Accessible.name: "Source " + chip.modelData.n + ": " + chip.modelData.label
+                        Accessible.name: chip.modelData.kind === "fact" ? "Remembered: " + chip.modelData.text : "Source " + chip.modelData.n + ": " + chip.modelData.label
                         Accessible.onPressAction: msg.citationRequested(chip.modelData)
                         Text {
                             id: chipText
@@ -186,7 +187,8 @@ Item {
                             width: parent.width - 22
                             elide: Text.ElideMiddle
                             textFormat: Text.PlainText
-                            text: "[" + chip.modelData.n + "] " + chip.modelData.label
+                            text: chip.modelData.kind === "fact" ? "★ " + chip.modelData.text
+                                                                 : "[" + chip.modelData.n + "] " + chip.modelData.label
                             color: msg.theme.textSoft; font.family: msg.theme.font; font.pixelSize: 12
                         }
                         MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -199,6 +201,7 @@ Item {
                 spacing: 4
                 PillButton { theme: msg.theme; tiny: true; text: "Copy"; visible: msg.content.length > 0; onClicked: msg.copyRequested(msg.content) }
                 PillButton { theme: msg.theme; tiny: true; text: "Retry"; visible: msg.canRetry; onClicked: msg.retryRequested() }
+                PillButton { theme: msg.theme; tiny: true; text: "Remember"; visible: msg.status === "complete" && msg.content.length > 0; onClicked: msg.rememberRequested(msg.content) }
                 PillButton { theme: msg.theme; tiny: true; text: "Open setup"; visible: msg.status === "error" && msg.errorText.indexOf("setup") >= 0; onClicked: msg.setupRequested() }
                 Text {
                     Layout.leftMargin: 6

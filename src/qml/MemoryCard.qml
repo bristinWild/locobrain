@@ -15,10 +15,11 @@ Rectangle {
     signal importRequested()
     signal deleteRequested(var source)
     signal passageRequested(var passage)
+    signal mapRequested(string sourceId)    // "" = the whole project
 
     readonly property var sources: store.sources
     readonly property var imp: store.importState
-    readonly property bool importingHere: store.importing && imp.projectId === store.selectedProjectId
+    readonly property bool importingHere: store.importingVisibly && imp.projectId === store.selectedProjectId
     property var results: []
     property string searched: ""
 
@@ -93,8 +94,9 @@ Rectangle {
                     }
                 }
             }
+            PillButton { theme: card.theme; small: true; text: "Map"; visible: card.sources.length > 0; onClicked: card.mapRequested("") }
             PillButton { theme: card.theme; small: true; icon: "plus"; text: "Note"; onClicked: card.addNoteRequested() }
-            PillButton { theme: card.theme; small: true; kind: "primary"; text: "Import folder"; enabled: !card.store.importing; onClicked: card.importRequested() }
+            PillButton { theme: card.theme; small: true; kind: "primary"; text: "Import folder"; enabled: !card.store.importingVisibly; onClicked: card.importRequested() }
         }
 
         // Import in progress
@@ -221,8 +223,20 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: srcRow.implicitHeight + 20
                 radius: 12
-                color: card.theme.surface
+                color: srcMouse.containsMouse && !src.busy ? card.theme.hover : card.theme.surface
                 border.color: card.theme.border
+                // The row opens the memory map on this folder or note.
+                MouseArea {
+                    id: srcMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !src.busy && src.modelData.status !== "error"
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: card.mapRequested(src.modelData.id)
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: "Show " + src.modelData.title + " on the memory map"
+                Accessible.onPressAction: card.mapRequested(src.modelData.id)
                 RowLayout {
                     id: srcRow
                     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -258,7 +272,7 @@ Rectangle {
                     PillButton {
                         theme: card.theme; tiny: true
                         visible: src.folder
-                        enabled: !card.store.importing
+                        enabled: !card.store.importingVisibly
                         text: "Refresh"
                         onClicked: card.store.refreshSource(src.modelData.id)
                     }

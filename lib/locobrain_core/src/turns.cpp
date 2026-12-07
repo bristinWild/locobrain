@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "locobrain_core/facts.h"
 #include "locobrain_core/memory.h"
 #include "locobrain_core/text.h"
 
@@ -40,10 +41,18 @@ void add_memory(PromptOptions& o, const std::vector<SearchHit>& picked) {
   for (const auto& h : picked) o.memory.push_back({++n, passage_label(h), h.text});
 }
 
-std::string citations_json(const std::vector<SearchHit>& picked) {
-  if (picked.empty()) return "";
+std::string citations_json(const std::vector<SearchHit>& picked, const std::vector<Fact>& facts = {}) {
+  if (picked.empty() && facts.empty()) return "";
   std::string out = "[";
   int n = 0;
+  bool first = true;
+  for (const auto& f : facts) {
+    if (!first) out += ",";
+    first = false;
+    out += "{\"n\":0,\"kind\":\"fact\",\"sourceId\":" + json_quote(f.id) +
+           ",\"label\":\"Remembered\",\"text\":" + json_quote(f.text) + "}";
+  }
+  if (!first && !picked.empty()) out += ",";
   for (const auto& h : picked) {
     if (n) out += ",";
     out += "{\"n\":" + std::to_string(++n);
@@ -110,10 +119,13 @@ void prepare_turn(Store& store, Turn& t, size_t history_budget_tokens, const Que
   auto options = options_for(store, *conv, history_budget_tokens);
   const auto picked = recall(store, conv->project_id, t.user.content, history, query);
   add_memory(options, picked);
+  const auto facts = pick_facts(store, conv->project_id, t.user.content, query);
+  for (const auto& f : facts) options.facts.push_back(f.text);
   t.prompt = assemble_prompt(options, history, t.user.content);
   t.passages = picked.size();
-  t.assistant.citations = citations_json(picked);
-  if (!picked.empty()) store.set_message_citations(t.assistant.id, t.assistant.citations);
+  t.facts = facts.size();
+  t.assistant.citations = citations_json(picked, facts);
+  if (!t.assistant.citations.empty()) store.set_message_citations(t.assistant.id, t.assistant.citations);
 }
 
 Turn start_turn(Store& store, const std::string& conversation_id, const std::string& text,

@@ -241,24 +241,73 @@ size_t find_key(std::string_view json, std::string_view key) {
   return std::string_view::npos;
 }
 
-// A JSON string at s[i] (i on the opening quote); simple escapes decoded.
+void append_utf8(std::string& out, uint32_t cp) {
+  if (cp < 0x80) out += static_cast<char>(cp);
+  else if (cp < 0x800) {
+    out += static_cast<char>(0xC0 | (cp >> 6));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  } else if (cp < 0x10000) {
+    out += static_cast<char>(0xE0 | (cp >> 12));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  } else {
+    out += static_cast<char>(0xF0 | (cp >> 18));
+    out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  }
+}
+
+std::optional<uint32_t> hex4(std::string_view s, size_t at) {
+  if (at + 4 > s.size()) return std::nullopt;
+  uint32_t v = 0;
+  for (size_t k = at; k < at + 4; ++k) {
+    const char c = s[k];
+    v <<= 4;
+    if (c >= '0' && c <= '9') v |= static_cast<uint32_t>(c - '0');
+    else if (c >= 'a' && c <= 'f') v |= static_cast<uint32_t>(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F') v |= static_cast<uint32_t>(c - 'A' + 10);
+    else return std::nullopt;
+  }
+  return v;
+}
+
+// A JSON string at s[i] (i on the opening quote), escapes decoded.
 std::optional<std::string> parse_string(std::string_view s, size_t& i) {
   if (i >= s.size() || s[i] != '"') return std::nullopt;
   ++i;
   std::string out;
   while (i < s.size() && s[i] != '"') {
-    if (s[i] == '\\' && i + 1 < s.size()) {
-      const char e = s[i + 1];
-      if (e == 'u') {
-        out += '?';  // not used in model names
-        i += 6;
-        continue;
-      }
-      out += e == 'n' ? '\n' : e == 't' ? '\t' : e;
-      i += 2;
+    if (s[i] != '\\') {
+      out += s[i++];
       continue;
     }
-    out += s[i++];
+    if (i + 1 >= s.size()) return std::nullopt;
+    const char e = s[i + 1];
+    i += 2;
+    switch (e) {
+      case 'n': out += '\n'; break;
+      case 't': out += '\t'; break;
+      case 'r': out += '\r'; break;
+      case 'b': out += '\b'; break;
+      case 'f': out += '\f'; break;
+      case 'u': {
+        auto cp = hex4(s, i);
+        if (!cp) return std::nullopt;
+        i += 4;
+        if (*cp >= 0xD800 && *cp <= 0xDBFF && i + 6 <= s.size() && s[i] == '\\' && s[i + 1] == 'u') {
+          auto lo = hex4(s, i + 2);
+          if (lo && *lo >= 0xDC00 && *lo <= 0xDFFF) {
+            *cp = 0x10000 + ((*cp - 0xD800) << 10) + (*lo - 0xDC00);
+            i += 6;
+          }
+        }
+        if (*cp >= 0xD800 && *cp <= 0xDFFF) *cp = 0xFFFD;  // a lone surrogate
+        append_utf8(out, *cp);
+        break;
+      }
+      default: out += e;  // \" \\ \/
+    }
   }
   if (i >= s.size()) return std::nullopt;
   ++i;
@@ -514,6 +563,48 @@ std::optional<std::vector<std::vector<float>>> Ollama::embed(const std::string& 
       return std::nullopt;
     }
   return vectors;
+}
+
+std::optional<std::string> parse_chat_content(std::string_view json) {
+  size_t i = find_key(json, "message");
+  if (i == std::string_view::npos || i >= json.size() || json[i] != '{') return std::nullopt;
+  const size_t c = find_key(json.substr(i), "content");
+  if (c == std::string_view::npos) return std::nullopt;
+  size_t at = i + c;
+  return parse_string(json, at);
+}
+
+std::optional<std::string> pick_chat_model(const std::vector<std::string>& installed, const std::string& preferred) {
+  std::string want = preferred;
+  if (want.rfind("ollama/", 0) == 0) want = want.substr(7);
+  auto same = [](const std::string& a, const std::string& b) {
+    return a == b || a == b + ":latest" || b == a + ":latest";
+  };
+  if (!want.empty())
+    for (const auto& m : installed)
+      if (same(m, want)) return m;
+  for (const auto& m : installed)
+    if (!pick_embedding_model({m}) && base_name(m).find("embed") == std::string::npos) return m;
+  return std::nullopt;
+}
+
+std::optional<std::string> Ollama::chat(const std::string& model, const std::vector<ChatMessage>& messages,
+                                        std::string* error, int timeout_ms, const std::atomic<bool>* cancel) const {
+  std::string body = "{\"model\":" + json_quote(model) +
+                     ",\"stream\":false,\"keep_alive\":\"10m\",\"options\":{\"temperature\":0},\"messages\":[";
+  for (size_t k = 0; k < messages.size(); ++k) {
+    if (k) body += ",";
+    body += "{\"role\":" + json_quote(messages[k].role) + ",\"content\":" + json_quote(messages[k].content) + "}";
+  }
+  body += "]}";
+  const auto r = http_request(address_, "POST", "/api/chat", body, timeout_ms, cancel);
+  if (r.status != 200) {
+    if (error) *error = r.status ? (r.status == 404 ? "model not found in Ollama" : "Ollama answered " + std::to_string(r.status)) : r.error;
+    return std::nullopt;
+  }
+  auto content = parse_chat_content(r.body);
+  if (!content && error) *error = "unexpected reply from Ollama";
+  return content;
 }
 
 }  // namespace locobrain_core

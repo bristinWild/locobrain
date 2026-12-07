@@ -157,13 +157,18 @@ class Locobrain
     // Re-reads an imported folder: changed files re-split, new ones added,
     // deleted ones removed.
     SLOT(QString refreshSource(QString id))
+
+    // The view opened a project: its folders are re-checked quietly (2.3;
+    // all folders are also re-checked every 5 minutes). Files whose size and
+    // time didn't change aren't read. {"ok": true}
+    SLOT(QString projectOpened(QString projectId))
     SLOT(QString cancelImport())
 
     // The import running, or the last one that ended:
     //   {"projectId", "sourceId", "title",
     //    "state": "scanning" | "reading" | "done" | "cancelled" | "error",
     //    "filesTotal", "filesDone", "added", "updated", "unchanged", "removed",
-    //    "skipped", "passages", "error"}
+    //    "skipped", "passages", "error", "auto" (true for a quiet refresh)}
     PROP(QString importJson="" READONLY)
 
     // LocoBrain's folder picker (Basecamp apps can't open the system file
@@ -192,4 +197,44 @@ class Locobrain
 
     // Looks for Ollama and an embedding model now (after `ollama pull`).
     SLOT(QString checkEmbeddings())
+
+    // ── Remembered facts (2.3) ────────────────────────────────────────────────
+    // After each complete answer, a local model in Ollama proposes up to 3
+    // facts from the exchange; checks keep only what the user said or what a
+    // cited passage backs. A fact: {"id", "text", "status" ("candidate" |
+    // "active"), "origin" ("user" | "answer" | "manual"), "conversationId"
+    // (or null), "messageId" (or null), "createdAt", "updatedAt"}.
+    // projectsJson carries each project's "learning" ("off" | "review" |
+    // "auto"), "factCount" and "candidateCount".
+
+    // Candidates first, then active facts, newest first: {"ok", "facts": […]}
+    SLOT(QString listFacts(QString projectId))
+    // Remember this: an active fact written or edited by the user.
+    SLOT(QString addFact(QString projectId, QString text))
+    SLOT(QString updateFact(QString id, QString text))
+    // "active" (accept) or "rejected" (never proposed again).
+    SLOT(QString setFactStatus(QString id, QString status))
+    SLOT(QString deleteFact(QString id))
+    SLOT(QString setProjectLearning(QString projectId, QString mode))
+
+    // The last learning step: {"projectId", "conversationId", "messageId",
+    //  "state": "learning" | "done" | "error", "added" (new candidates),
+    //  "remembered" (made active at once), "error", "seq"}
+    PROP(QString learnJson="" READONLY)
+
+    // ── Memory map (2.3) ──────────────────────────────────────────────────────
+    // A project's notes and files grouped into topics (by meaning with
+    // meaning search on, else by folder), with links and a layout:
+    //   {"ok", "mode": "meaning" | "folders" | "empty", "width", "height",
+    //    "topics": [{"label", "terms", "x", "y", "r", "docs", "passages"}],
+    //    "docs": [{"id", "kind", "label", "path", "rootTitle", "rootId", "topic",
+    //              "passages", "x", "y", "r"}],
+    //    "links": [{"a", "b", "weight", "topics"}],   doc or topic indexes
+    //    "facts": [{"id", "text", "topic", "x", "y"}], "hiddenDocs"}
+    SLOT(QString memoryMap(QString projectId))
+
+    // A note's or file's passages, in order (first 40):
+    //   {"ok", "source": {…}, "passages": [{"label", "heading", "lineStart",
+    //    "lineEnd", "text", "kind", "title", "path", "sourceId"}]}
+    SLOT(QString sourcePassages(QString sourceId))
 }

@@ -53,3 +53,5 @@ void test_turns();
 void test_memory();
 void test_importer();
 void test_meaning();
+void test_facts();
+void test_map();

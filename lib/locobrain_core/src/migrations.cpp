@@ -111,6 +111,30 @@ END;
 
 ALTER TABLE messages ADD COLUMN citations TEXT;
 )sql",
+
+    // 3: 2.3 and auto-refresh. Remembered facts (learned from chats or added
+    // by the user), each project's learning mode, and the file size and time
+    // that let a refresh skip unchanged files without reading them.
+    R"sql(
+ALTER TABLE projects ADD COLUMN learning TEXT NOT NULL DEFAULT 'review' CHECK (learning IN ('off', 'review', 'auto'));
+ALTER TABLE sources ADD COLUMN file_size INTEGER;
+ALTER TABLE sources ADD COLUMN mtime INTEGER;
+
+CREATE TABLE facts (
+  id              TEXT PRIMARY KEY,
+  project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  text            TEXT NOT NULL,
+  status          TEXT NOT NULL CHECK (status IN ('candidate', 'active', 'rejected')),
+  origin          TEXT NOT NULL CHECK (origin IN ('user', 'answer', 'manual')),
+  conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+  message_id      TEXT,
+  embedding       BLOB,
+  embedding_model TEXT,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+CREATE INDEX facts_by_project ON facts(project_id, status);
+)sql",
 };
 
 constexpr int kStepCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));

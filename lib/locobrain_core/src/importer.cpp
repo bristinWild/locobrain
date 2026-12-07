@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -65,6 +66,7 @@ struct Candidate {
   fs::path path;
   std::string relative;  // with '/' separators
   uintmax_t size = 0;
+  int64_t mtime = 0;     // file_clock ticks: compared, never shown
 };
 
 struct Scan {
@@ -127,7 +129,9 @@ Scan scan(const fs::path& root, const ImportLimits& limits, const std::atomic<bo
       ++out.too_large;
       continue;
     }
-    out.files.push_back({p, std::move(relative), size});
+    const auto when = entry.last_write_time(sec);
+    const int64_t mtime = sec ? 0 : static_cast<int64_t>(when.time_since_epoch().count());
+    out.files.push_back({p, std::move(relative), size, mtime});
   }
   std::sort(out.files.begin(), out.files.end(),
             [](const Candidate& a, const Candidate& b) { return a.relative < b.relative; });
@@ -137,6 +141,8 @@ Scan scan(const fs::path& root, const ImportLimits& limits, const std::atomic<bo
 struct Child {
   std::string id;
   std::string hash;
+  int64_t file_size = -1;
+  int64_t mtime = 0;
 };
 
 ImportReport run_import(Store& store, const Source& folder, const ImportLimits& limits,
@@ -179,9 +185,11 @@ ImportReport run_import(Store& store, const Source& folder, const ImportLimits& 
 
   std::map<std::string, Child> existing;
   {
-    auto st = store.db().prepare("SELECT path_or_ref, id, COALESCE(content_hash, '') FROM sources WHERE parent_id = ?1");
+    auto st = store.db().prepare(
+        "SELECT path_or_ref, id, COALESCE(content_hash, ''), COALESCE(file_size, -1), COALESCE(mtime, 0) "
+        "FROM sources WHERE parent_id = ?1");
     st.bind(1, folder.id);
-    while (st.step()) existing[st.text(0)] = {st.text(1), st.text(2)};
+    while (st.step()) existing[st.text(0)] = {st.text(1), st.text(2), st.integer(3), st.integer(4)};
   }
 
   std::set<std::string> kept;
@@ -203,6 +211,21 @@ ImportReport run_import(Store& store, const Source& folder, const ImportLimits& 
     if (total_bytes + c.size > limits.max_total_bytes) {
       ++report.skipped_over_limit;
       continue;
+    }
+    // Same size and time as last time, split by this version: unchanged,
+    // without reading it (what makes automatic refresh cheap).
+    {
+      auto old = existing.find(c.relative);
+      if (old != existing.end() && files_in < limits.max_files && c.mtime != 0 &&
+          old->second.file_size == static_cast<int64_t>(c.size) && old->second.mtime == c.mtime &&
+          old->second.hash.size() > 3 &&
+          old->second.hash.compare(old->second.hash.size() - std::strlen(kSplitVersion), std::string::npos, kSplitVersion) == 0) {
+        kept.insert(c.relative);
+        ++files_in;
+        total_bytes += c.size;
+        ++report.unchanged;
+        continue;
+      }
     }
     auto raw = read_file(c.path, limits.max_file_bytes);
     if (!raw) {
@@ -232,6 +255,14 @@ ImportReport run_import(Store& store, const Source& folder, const ImportLimits& 
 
     auto old = existing.find(c.relative);
     if (old != existing.end() && old->second.hash == hash) {
+      // Same text (e.g. touched, or imported before sizes were kept):
+      // remember the size and time so next time it isn't read.
+      store.db()
+          .prepare("UPDATE sources SET file_size = ?2, mtime = ?3 WHERE id = ?1")
+          .bind(1, old->second.id)
+          .bind(2, static_cast<int64_t>(c.size))
+          .bind(3, c.mtime)
+          .run();
       ++report.unchanged;
       continue;
     }
@@ -239,11 +270,14 @@ ImportReport run_import(Store& store, const Source& folder, const ImportLimits& 
     if (old != existing.end()) {
       id = old->second.id;
       store.db()
-          .prepare("UPDATE sources SET content_hash = ?2, bytes = ?3, updated_at = ?4, status = 'ready', error = NULL WHERE id = ?1")
+          .prepare("UPDATE sources SET content_hash = ?2, bytes = ?3, updated_at = ?4, status = 'ready', error = NULL, "
+                   "file_size = ?5, mtime = ?6 WHERE id = ?1")
           .bind(1, id)
           .bind(2, hash)
           .bind(3, static_cast<int64_t>(text->size()))
           .bind(4, now)
+          .bind(5, static_cast<int64_t>(c.size))
+          .bind(6, c.mtime)
           .run();
       ++report.updated;
     } else {
@@ -251,7 +285,7 @@ ImportReport run_import(Store& store, const Source& folder, const ImportLimits& 
       const std::string title = fs::path(c.relative).filename().string();
       store.db()
           .prepare("INSERT INTO sources(id, project_id, parent_id, kind, title, path_or_ref, content_hash, bytes, "
-                   "created_at, updated_at) VALUES(?1, ?2, ?3, 'file', ?4, ?5, ?6, ?7, ?8, ?8)")
+                   "created_at, updated_at, file_size, mtime) VALUES(?1, ?2, ?3, 'file', ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10)")
           .bind(1, id)
           .bind(2, folder.project_id)
           .bind(3, folder.id)
@@ -260,6 +294,8 @@ ImportReport run_import(Store& store, const Source& folder, const ImportLimits& 
           .bind(6, hash)
           .bind(7, static_cast<int64_t>(text->size()))
           .bind(8, now)
+          .bind(9, static_cast<int64_t>(c.size))
+          .bind(10, c.mtime)
           .run();
       ++report.added;
     }

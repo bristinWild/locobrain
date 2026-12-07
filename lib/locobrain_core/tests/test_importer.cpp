@@ -1,6 +1,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -152,6 +153,23 @@ void test_import_and_refresh() {
   auto resplit = refresh_folder(s, report.source_id);
   CHECK_EQ(resplit.updated, size_t(2));
   CHECK_EQ(refresh_folder(s, report.source_id).unchanged, size_t(2));
+
+  // Unchanged size and time: not read at all. Make a file unreadable: still
+  // "unchanged" (it wasn't opened).
+  {
+    const auto sync = root / "src" / "sync.cpp";
+    fs::permissions(sync, fs::perms::none, fs::perm_options::replace);
+    auto quick = refresh_folder(s, report.source_id);
+    if (::geteuid() != 0) CHECK_EQ(quick.skipped_unreadable, size_t(0));
+    CHECK_EQ(quick.unchanged, size_t(2));
+    fs::permissions(sync, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+    // A change that keeps the size: the time differs, so it is read.
+    write(root / "src/sync.cpp", "// Sync posts over Logos Storage OKAY\n");
+    fs::last_write_time(root / "src/sync.cpp", fs::last_write_time(root / "src/sync.cpp") + std::chrono::seconds(5));
+    auto changed = refresh_folder(s, report.source_id);
+    CHECK_EQ(changed.updated, size_t(1));
+    CHECK(!search(s, p.id, "okay").empty());
+  }
 
   // Limits.
   ImportLimits tiny;

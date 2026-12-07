@@ -10,7 +10,8 @@
 //     root .gitignore ignores;
 //   - text files only (valid UTF-8, no NUL bytes), within size limits.
 // Refreshing an imported folder re-reads it: changed files are re-split, new
-// ones added, deleted ones removed.
+// ones added, deleted ones removed. A file whose size and modification time
+// are the same as last time isn't read at all (automatic refresh, 2.3).
 
 #include <atomic>
 #include <functional>

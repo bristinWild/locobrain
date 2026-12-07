@@ -6,6 +6,7 @@
 #include <iostream>
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -17,8 +18,10 @@
 #include "data_location.h"
 #include "gateway.h"
 #include "logos_gateway_transport.h"
+#include "locobrain_core/facts.h"
 #include "locobrain_core/importer.h"
 #include "locobrain_core/info.h"
+#include "locobrain_core/map.h"
 #include "locobrain_core/memory.h"
 #include "locobrain_core/ollama.h"
 #include "locobrain_core/store.h"
@@ -47,6 +50,20 @@ QJsonObject projectJson(const locobrain_core::Project& p) {
       {QStringLiteral("createdAt"), static_cast<double>(p.created_at)},
       {QStringLiteral("updatedAt"), static_cast<double>(p.updated_at)},
       {QStringLiteral("chatCount"), p.conversation_count},
+      {QStringLiteral("learning"), q(p.learning)},
+  };
+}
+
+QJsonObject factJson(const locobrain_core::Fact& f) {
+  return QJsonObject{
+      {QStringLiteral("id"), q(f.id)},
+      {QStringLiteral("text"), q(f.text)},
+      {QStringLiteral("status"), q(f.status)},
+      {QStringLiteral("origin"), q(f.origin)},
+      {QStringLiteral("conversationId"), f.conversation_id ? QJsonValue(q(*f.conversation_id)) : QJsonValue()},
+      {QStringLiteral("messageId"), f.message_id ? QJsonValue(q(*f.message_id)) : QJsonValue()},
+      {QStringLiteral("createdAt"), static_cast<double>(f.created_at)},
+      {QStringLiteral("updatedAt"), static_cast<double>(f.updated_at)},
   };
 }
 
@@ -168,6 +185,7 @@ QString storeCall(bool storeOpen, F&& body) {
 
 
 LocobrainBackend::LocobrainBackend() {
+  QObject::connect(&autoTimer_, &QTimer::timeout, this, [this] { queueAutoRefresh(QString()); });
   setAppVersion(QStringLiteral(LOCOBRAIN_VERSION));
   setStatus(QStringLiteral("Starting…"));
   std::cerr << "[locobrain] backend created, version " << LOCOBRAIN_VERSION << std::endl;
@@ -177,6 +195,7 @@ LocobrainBackend::~LocobrainBackend() {
   cancelSearch();
   stopImport();
   stopEmbedder();
+  stopLearner();
   if (gateway_ && gateway_->busy()) gateway_->stop();   // saved as "stopped"
   gateway_.reset();
   transport_.reset();
@@ -225,6 +244,8 @@ void LocobrainBackend::openStore(const QString& dir) {
 void LocobrainBackend::onContextReady() {
   openStore(data_location::chooseDir(QString::fromStdString(instancePersistencePath())));
   startEmbedder();
+  startLearner();
+  autoTimer_.start(autoRefreshMs);
   auto* transport = new LogosGatewayTransport(this);
   startGateway(transport);
   transport_.reset(transport);
@@ -243,6 +264,8 @@ void LocobrainBackend::onContextReady() {
 void LocobrainBackend::startForTests(GatewayTransport* transport, const QString& dir) {
   openStore(dir);
   startEmbedder();
+  startLearner();
+  autoTimer_.start(autoRefreshMs);
   startGateway(transport);
 }
 
@@ -263,6 +286,7 @@ LogosShutdown LocobrainBackend::aboutToUnload() {
   if (importRunning_) std::cerr << "[locobrain] closing: cancelling the import" << std::endl;
   stopImport();
   stopEmbedder();
+  stopLearner();
   cancelSearch();
   if (gateway_ && gateway_->busy()) {
     std::cerr << "[locobrain] closing: stopping the answer being written" << std::endl;
@@ -289,6 +313,9 @@ void LocobrainBackend::refreshProjects() {
       auto o = projectJson(p);
       o.insert(QStringLiteral("sourceCount"), static_cast<int>(locobrain_core::list_sources(*store_, p.id).size()));
       o.insert(QStringLiteral("passageCount"), static_cast<double>(locobrain_core::passage_count(*store_, p.id)));
+      const auto fc = locobrain_core::fact_counts(*store_, p.id);
+      o.insert(QStringLiteral("factCount"), fc.active);
+      o.insert(QStringLiteral("candidateCount"), fc.candidates);
       arr.append(o);
     }
   }
@@ -578,6 +605,7 @@ void LocobrainBackend::onAnswerEnded(const QString& messageId, const QString& st
   }
   std::cerr << "[locobrain] answer " << s(messageId) << " " << s(status) << ", " << text.size() << " chars" << std::endl;
   if (messageId == streamMessageId_) publishStream(status, text, model, err);
+  if (status == QLatin1String("complete")) queueLearning(messageId);
 }
 
 QString LocobrainBackend::chooseDefaultModel(QString model) {
@@ -672,6 +700,7 @@ QString LocobrainBackend::importFolder(QString projectId, QString path) {
     if (!fi.isAbsolute()) throw locobrain_core::StoreError("Use the folder's full path");
     if (!fi.exists()) throw locobrain_core::StoreError("Folder not found");
     if (!fi.isDir()) throw locobrain_core::StoreError("That's a file, not a folder");
+    if (importRunning_ && importAuto_) stopImport();  // a quiet refresh gives way
     return startImport(projectId, p, QString());
   });
 }
@@ -680,6 +709,7 @@ QString LocobrainBackend::refreshSource(QString id) {
   return storeCall(store_ != nullptr, [&]() -> QString {
     const auto src = locobrain_core::get_source(*store_, s(id));
     if (!src || src->kind != "folder") throw locobrain_core::StoreError("Only imported folders can be refreshed");
+    if (importRunning_ && importAuto_) stopImport();
     return startImport(q(src->project_id), q(src->path_or_ref), id);
   });
 }
@@ -696,17 +726,27 @@ void LocobrainBackend::waitForImport() {
 void LocobrainBackend::stopImport() {
   importCancel_ = true;
   if (importThread_.joinable()) importThread_.join();
+  if (importRunning_ && importAuto_) {
+    // A quiet refresh stopped for a manual import: forget it entirely.
+    ++importSeq_;
+    importRunning_ = false;
+    importAuto_ = false;
+    importSourceId_.clear();
+  }
 }
 
 void LocobrainBackend::publishImport(const QJsonObject& o) { setImportJson(toJson(o)); }
 
-QString LocobrainBackend::startImport(const QString& projectId, const QString& path, const QString& refreshId) {
+QString LocobrainBackend::startImport(const QString& projectId, const QString& path, const QString& refreshId,
+                                      bool automatic) {
   if (importRunning_) throw locobrain_core::StoreError("An import is already running. Wait for it or cancel it.");
   if (importThread_.joinable()) importThread_.join();  // the last one, already finished
   if (dataPath_.isEmpty()) throw locobrain_core::StoreError("Storage isn't ready yet");
 
   importCancel_ = false;
   importRunning_ = true;
+  importAuto_ = automatic;
+  const quint64 seq = ++importSeq_;
   importProjectId_ = projectId;
   importSourceId_ = refreshId;
   const QString title = QFileInfo(path).fileName();
@@ -718,22 +758,24 @@ QString LocobrainBackend::startImport(const QString& projectId, const QString& p
       {QStringLiteral("filesTotal"), 0},
       {QStringLiteral("filesDone"), 0},
       {QStringLiteral("error"), QString()},
+      {QStringLiteral("auto"), automatic},
   };
   publishImport(base);
-  std::cerr << "[locobrain] import started in project " << s(projectId) << (refreshId.isEmpty() ? "" : " (refresh)")
-            << std::endl;
+  if (!automatic)
+    std::cerr << "[locobrain] import started in project " << s(projectId) << (refreshId.isEmpty() ? "" : " (refresh)")
+              << std::endl;
 
   const std::string db = s(dataPath_), project = s(projectId), folder = s(path), refresh = s(refreshId);
-  importThread_ = std::thread([this, db, project, folder, refresh, base]() {
+  importThread_ = std::thread([this, db, project, folder, refresh, base, automatic, seq]() {
     QJsonObject result = base;
     try {
       locobrain_core::Store worker(db);  // this thread's own connection
-      auto progress = [this, base](const locobrain_core::ImportProgress& pr) {
+      auto progress = [this, base, seq](const locobrain_core::ImportProgress& pr) {
         QJsonObject o = base;
         o.insert(QStringLiteral("state"), q(pr.stage));
         o.insert(QStringLiteral("filesTotal"), static_cast<double>(pr.files_total));
         o.insert(QStringLiteral("filesDone"), static_cast<double>(pr.files_done));
-        QMetaObject::invokeMethod(this, [this, o] { if (importRunning_) publishImport(o); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, o, seq] { if (importRunning_ && seq == importSeq_) publishImport(o); }, Qt::QueuedConnection);
       };
       const auto report = refresh.empty()
                               ? locobrain_core::import_folder(worker, project, folder, {}, progress, &importCancel_)
@@ -752,7 +794,9 @@ QString LocobrainBackend::startImport(const QString& projectId, const QString& p
       const size_t files = report.added + report.updated + report.unchanged;
       result.insert(QStringLiteral("filesTotal"), static_cast<double>(files));
       result.insert(QStringLiteral("filesDone"), static_cast<double>(files));
-      std::cerr << "[locobrain] import " << (report.cancelled ? "cancelled" : "done") << " (" << report.source_id
+      const bool changed = report.added + report.updated + report.removed > 0;
+      if (!automatic || changed)
+      std::cerr << "[locobrain] " << (automatic ? "auto-refresh " : "import ") << (report.cancelled ? "cancelled" : "done") << " (" << report.source_id
                 << "): " << report.added << " added, " << report.updated << " updated, " << report.unchanged
                 << " unchanged, " << report.removed << " removed, "
                 << (report.skipped_not_text + report.skipped_too_large + report.skipped_over_limit +
@@ -769,12 +813,15 @@ QString LocobrainBackend::startImport(const QString& projectId, const QString& p
     }
     QMetaObject::invokeMethod(
         this,
-        [this, result] {
+        [this, result, seq] {
+          if (seq != importSeq_) return;  // replaced by a newer import meanwhile
           importRunning_ = false;
+          importAuto_ = false;
           importSourceId_.clear();
           publishImport(result);
           refreshProjects();
           wakeEmbedder();
+          if (!autoQueue_.isEmpty()) QTimer::singleShot(0, this, [this] { runAutoRefresh(); });
         },
         Qt::QueuedConnection);
   });
@@ -938,6 +985,21 @@ void LocobrainBackend::embedLoop(const std::string& dbPath) {
         const auto batch = locobrain_core::passages_to_embed(*store, *model, 16);
         const auto progress = locobrain_core::embedding_progress(*store, *model);
         if (batch.empty()) {
+          // Remembered facts (2.3) get vectors too, after the passages.
+          const auto facts = locobrain_core::facts_to_embed(*store, *model, 16);
+          if (!facts.empty()) {
+            std::vector<std::string> in;
+            for (const auto& f : facts) in.push_back(locobrain_core::passage_input(*model, "", f.text));
+            const auto fv = ollama.embed(*model, in, &error, 120000, &embedStop_);
+            if (embedStop_) break;
+            if (fv) {
+              locobrain_core::Transaction tx(store->db());
+              for (size_t k = 0; k < facts.size(); ++k)
+                locobrain_core::store_fact_embedding(*store, facts[k].id, *model, (*fv)[k]);
+              tx.commit();
+              continue;
+            }
+          }
           publish(QStringLiteral("ready"), *model, progress, "");
           break;
         }
@@ -979,4 +1041,337 @@ std::optional<locobrain_core::QueryVector> LocobrainBackend::queryVector(const s
     return std::nullopt;
   }
   return locobrain_core::QueryVector{model, std::move((*v)[0]), locobrain_core::similarity_floor(model)};
+}
+
+// ── Automatic refresh (2.3) ──────────────────────────────────────────────────
+
+QString LocobrainBackend::projectOpened(QString projectId) {
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (now - openedAt_.value(projectId, 0) >= openRecheckMs) {
+    openedAt_.insert(projectId, now);
+    queueAutoRefresh(projectId);
+  }
+  return ok();
+}
+
+void LocobrainBackend::queueAutoRefresh(const QString& projectId) {
+  if (!store_) return;
+  try {
+    std::vector<locobrain_core::Project> projects;
+    if (projectId.isEmpty()) projects = store_->list_projects();
+    else if (auto p = store_->get_project(s(projectId))) projects.push_back(*p);
+    for (const auto& p : projects)
+      for (const auto& src : locobrain_core::list_sources(*store_, p.id))
+        if (src.kind == "folder" && !autoQueue_.contains(q(src.id))) autoQueue_.append(q(src.id));
+  } catch (const std::exception& e) {
+    std::cerr << "[locobrain] auto-refresh: " << e.what() << std::endl;
+  }
+  runAutoRefresh();
+}
+
+void LocobrainBackend::runAutoRefresh() {
+  // One at a time, and never over the user's own import.
+  while (!importRunning_ && !autoQueue_.isEmpty() && store_) {
+    const QString id = autoQueue_.takeFirst();
+    const auto src = locobrain_core::get_source(*store_, s(id));
+    if (!src || src->kind != "folder") continue;
+    if (!QFileInfo(q(src->path_or_ref)).isDir()) continue;  // gone or unplugged: the card says so on a manual refresh
+    try {
+      startImport(q(src->project_id), q(src->path_or_ref), id, true);
+    } catch (const std::exception&) {
+    }
+    return;
+  }
+}
+
+// ── Remembered facts (2.3) ───────────────────────────────────────────────────
+
+QString LocobrainBackend::listFacts(QString projectId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    if (!store_->get_project(s(projectId))) throw locobrain_core::StoreError("project not found");
+    QJsonArray arr;
+    for (const auto& f : locobrain_core::list_facts(*store_, s(projectId))) arr.append(factJson(f));
+    return ok({{QStringLiteral("facts"), arr}});
+  });
+}
+
+QString LocobrainBackend::addFact(QString projectId, QString text) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    const auto f = locobrain_core::add_fact(*store_, s(projectId), s(text), "active", "manual");
+    if (!f) throw locobrain_core::StoreError("LocoBrain already knows that");
+    refreshProjects();
+    wakeEmbedder();
+    std::cerr << "[locobrain] fact remembered " << f->id << std::endl;
+    return ok({{QStringLiteral("fact"), factJson(*f)}});
+  });
+}
+
+QString LocobrainBackend::updateFact(QString id, QString text) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    locobrain_core::update_fact(*store_, s(id), s(text));
+    wakeEmbedder();
+    return ok({{QStringLiteral("fact"), factJson(*locobrain_core::get_fact(*store_, s(id)))}});
+  });
+}
+
+QString LocobrainBackend::setFactStatus(QString id, QString status) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    if (status != QLatin1String("active") && status != QLatin1String("rejected"))
+      throw locobrain_core::StoreError("A fact can be accepted or rejected");
+    locobrain_core::set_fact_status(*store_, s(id), s(status));
+    refreshProjects();
+    std::cerr << "[locobrain] fact " << s(id) << " " << (status == QLatin1String("active") ? "accepted" : "rejected") << std::endl;
+    return ok();
+  });
+}
+
+QString LocobrainBackend::deleteFact(QString id) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    locobrain_core::delete_fact(*store_, s(id));
+    refreshProjects();
+    return ok();
+  });
+}
+
+QString LocobrainBackend::setProjectLearning(QString projectId, QString mode) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    store_->set_project_learning(s(projectId), s(mode));
+    refreshProjects();
+    std::cerr << "[locobrain] learning " << s(mode) << " in project " << s(projectId) << std::endl;
+    return ok();
+  });
+}
+
+void LocobrainBackend::startLearner() {
+  if (dataPath_.isEmpty() || learnThread_.joinable()) return;
+  learnStop_ = false;
+  const std::string db = s(dataPath_);
+  learnThread_ = std::thread([this, db] { learnLoop(db); });
+}
+
+void LocobrainBackend::stopLearner() {
+  {
+    std::lock_guard<std::mutex> lock(learnMx_);
+    learnStop_ = true;
+    learnQueue_.clear();
+  }
+  learnCv_.notify_all();
+  if (learnThread_.joinable()) learnThread_.join();
+}
+
+void LocobrainBackend::queueLearning(const QString& answerId) {
+  if (!store_) return;
+  try {
+    const auto answer = store_->get_message(s(answerId));
+    if (!answer) return;
+    const auto conv = store_->get_conversation(answer->conversation_id);
+    if (!conv) return;
+    const auto project = store_->get_project(conv->project_id);
+    if (!project || project->learning == "off") return;
+    {
+      std::lock_guard<std::mutex> lock(learnMx_);
+      if (learnQueue_.size() >= 20) return;  // never let it pile up
+      learnQueue_.push_back({conv->project_id, conv->id, answer->id});
+    }
+    learnCv_.notify_all();
+  } catch (const std::exception& e) {
+    std::cerr << "[locobrain] learning not queued: " << e.what() << std::endl;
+  }
+}
+
+void LocobrainBackend::waitForLearning(int timeoutMs) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::lock_guard<std::mutex> lock(learnMx_);
+      if (learnQueue_.empty() && !learnBusy_) return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+}
+
+void LocobrainBackend::learnLoop(const std::string& dbPath) {
+  std::unique_ptr<locobrain_core::Store> store;
+  try {
+    store = std::make_unique<locobrain_core::Store>(dbPath);
+  } catch (const std::exception& e) {
+    std::cerr << "[locobrain] learning off: " << e.what() << std::endl;
+    return;
+  }
+  while (true) {
+    LearnJob job;
+    {
+      std::unique_lock<std::mutex> lock(learnMx_);
+      learnCv_.wait(lock, [&] { return learnStop_.load() || !learnQueue_.empty(); });
+      if (learnStop_) return;
+      job = learnQueue_.front();
+      learnQueue_.erase(learnQueue_.begin());
+      learnBusy_ = true;
+    }
+    try {
+      learnOne(*store, job);
+    } catch (const std::exception& e) {
+      std::cerr << "[locobrain] learning failed: " << e.what() << std::endl;
+    }
+    std::lock_guard<std::mutex> lock(learnMx_);
+    learnBusy_ = false;
+  }
+}
+
+void LocobrainBackend::learnOne(locobrain_core::Store& store, const LearnJob& job) {
+  const auto answer = store.get_message(job.answerId);
+  const auto project = store.get_project(job.projectId);
+  if (!answer || !project || answer->status != "complete" || project->learning == "off") return;
+  // The question this answers.
+  std::string question;
+  const auto history = store.list_messages(job.conversationId, 200);
+  for (size_t i = 0; i < history.size(); ++i)
+    if (history[i].id == answer->id) {
+      for (size_t j = i; j-- > 0;)
+        if (history[j].role == "user") {
+          question = history[j].content;
+          break;
+        }
+      break;
+    }
+  // "hi", "thanks": nothing to learn.
+  if (locobrain_core::query_terms(question).size() < 3) return;
+
+  auto publish = [this, job](const QString& state, int added, int remembered, const std::string& error) {
+    QJsonObject o{
+        {QStringLiteral("projectId"), q(job.projectId)},
+        {QStringLiteral("conversationId"), q(job.conversationId)},
+        {QStringLiteral("messageId"), q(job.answerId)},
+        {QStringLiteral("state"), state},
+        {QStringLiteral("added"), added},
+        {QStringLiteral("remembered"), remembered},
+        {QStringLiteral("error"), q(error)},
+    };
+    QMetaObject::invokeMethod(
+        this,
+        [this, o] {
+          QJsonObject out = o;
+          out.insert(QStringLiteral("seq"), static_cast<double>(++learnSeq_));
+          setLearnJson(toJson(out));
+          if (o.value(QStringLiteral("state")) == QLatin1String("done")) {
+            refreshProjects();
+            wakeEmbedder();
+          }
+        },
+        Qt::QueuedConnection);
+  };
+
+  // The passages the answer was given back its facts.
+  std::vector<std::string> sources;
+  for (const auto& v : citationsJson(answer->citations)) {
+    const auto c = v.toObject();
+    if (c.value(QStringLiteral("kind")).toString() == QLatin1String("fact")) continue;
+    sources.push_back(s(c.value(QStringLiteral("label")).toString() + QStringLiteral("\n") +
+                        c.value(QStringLiteral("text")).toString()));
+  }
+  std::vector<std::string> known;
+  for (const auto& f : locobrain_core::list_facts(store, job.projectId)) known.push_back(f.text);
+
+  const locobrain_core::Ollama ollama;
+  std::string error;
+  const auto installed = ollama.models(&error, 3000, &learnStop_);
+  if (!installed) {
+    std::cerr << "[locobrain] learning skipped: Ollama not reachable (" << error << ")" << std::endl;
+    return;
+  }
+  const auto model = locobrain_core::pick_chat_model(*installed, answer->model.value_or(""));
+  if (!model) {
+    std::cerr << "[locobrain] learning skipped: no chat model in Ollama" << std::endl;
+    return;
+  }
+  publish(QStringLiteral("learning"), 0, 0, "");
+  const auto reply = ollama.chat(*model, locobrain_core::learning_prompt(project->name, known, question, answer->content, sources),
+                                 &error, 180000, &learnStop_);
+  if (learnStop_) return;
+  if (!reply) {
+    std::cerr << "[locobrain] learning failed (" << error << ")" << std::endl;
+    publish(QStringLiteral("error"), 0, 0, error);
+    return;
+  }
+  const auto proposed = locobrain_core::parse_learned(*reply);
+  const auto vetted = locobrain_core::vet_learned(proposed, question, sources);
+  int added = 0, remembered = 0;
+  for (const auto& f : vetted) {
+    const bool now = project->learning == "auto" && f.origin == "user";
+    try {
+      if (locobrain_core::add_fact(store, job.projectId, f.text, now ? "active" : "candidate", f.origin,
+                                   job.conversationId, job.answerId))
+        (now ? remembered : added) += 1;
+    } catch (const locobrain_core::StoreError&) {
+    }
+  }
+  std::cerr << "[locobrain] learned from answer " << job.answerId << " with " << *model << ": " << proposed.size()
+            << " proposed, " << vetted.size() << " kept, " << added << " to review, " << remembered << " remembered"
+            << std::endl;
+  publish(QStringLiteral("done"), added, remembered, "");
+}
+
+// ── Memory map (2.3) ─────────────────────────────────────────────────────────
+
+QString LocobrainBackend::memoryMap(QString projectId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    if (!store_->get_project(s(projectId))) throw locobrain_core::StoreError("project not found");
+    QElapsedTimer timer;
+    timer.start();
+    const auto m = locobrain_core::build_memory_map(*store_, s(projectId), embeddingModel());
+    QJsonArray topics, docs, links, facts;
+    for (const auto& t : m.topics) {
+      QJsonArray terms;
+      for (const auto& w : t.terms) terms.append(q(w));
+      topics.append(QJsonObject{{QStringLiteral("label"), q(t.label)}, {QStringLiteral("terms"), terms},
+                                {QStringLiteral("x"), t.x}, {QStringLiteral("y"), t.y}, {QStringLiteral("r"), t.r},
+                                {QStringLiteral("docs"), t.docs}, {QStringLiteral("passages"), t.passages}});
+    }
+    for (const auto& d : m.docs)
+      docs.append(QJsonObject{{QStringLiteral("id"), q(d.id)}, {QStringLiteral("kind"), q(d.kind)},
+                              {QStringLiteral("label"), q(d.label)}, {QStringLiteral("path"), q(d.path)},
+                              {QStringLiteral("rootTitle"), q(d.root_title)}, {QStringLiteral("rootId"), q(d.root_id)}, {QStringLiteral("topic"), d.topic},
+                              {QStringLiteral("passages"), d.passages}, {QStringLiteral("x"), d.x},
+                              {QStringLiteral("y"), d.y}, {QStringLiteral("r"), d.r}});
+    for (const auto& l : m.links)
+      links.append(QJsonObject{{QStringLiteral("a"), l.a}, {QStringLiteral("b"), l.b},
+                               {QStringLiteral("weight"), l.weight}, {QStringLiteral("topics"), l.topics}});
+    for (const auto& f : m.facts)
+      facts.append(QJsonObject{{QStringLiteral("id"), q(f.id)}, {QStringLiteral("text"), q(f.text)},
+                               {QStringLiteral("topic"), f.topic}, {QStringLiteral("x"), f.x}, {QStringLiteral("y"), f.y}});
+    std::cerr << "[locobrain] memory map: " << m.mode << ", " << m.topics.size() << " topic(s), " << m.docs.size()
+              << " document(s), " << m.links.size() << " link(s) in " << timer.elapsed() << " ms" << std::endl;
+    return ok({{QStringLiteral("mode"), q(m.mode)}, {QStringLiteral("width"), m.width},
+               {QStringLiteral("height"), m.height}, {QStringLiteral("topics"), topics},
+               {QStringLiteral("docs"), docs}, {QStringLiteral("links"), links}, {QStringLiteral("facts"), facts},
+               {QStringLiteral("hiddenDocs"), m.hidden_docs}});
+  });
+}
+
+QString LocobrainBackend::sourcePassages(QString sourceId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    const auto src = locobrain_core::get_source(*store_, s(sourceId));
+    if (!src || (src->kind != "note" && src->kind != "file")) throw locobrain_core::StoreError("source not found");
+    std::string rootTitle = src->title;
+    if (src->parent_id)
+      if (auto parent = locobrain_core::get_source(*store_, *src->parent_id)) rootTitle = parent->title;
+    auto st = store_->db().prepare(
+        "SELECT heading, line_start, line_end, text FROM chunks WHERE source_id = ?1 ORDER BY position LIMIT 40");
+    st.bind(1, s(sourceId));
+    QJsonArray arr;
+    while (st.step()) {
+      locobrain_core::SearchHit h;
+      h.source_id = src->id;
+      h.root_id = src->parent_id.value_or(src->id);
+      h.root_title = rootTitle;
+      h.kind = src->kind;
+      h.path = src->kind == "file" ? src->path_or_ref : src->title;
+      h.heading = st.text(0);
+      h.line_start = static_cast<int>(st.integer(1));
+      h.line_end = static_cast<int>(st.integer(2));
+      h.text = st.text(3);
+      arr.append(hitJson(h, 100000));
+    }
+    return ok({{QStringLiteral("source"), sourceJson(*src)}, {QStringLiteral("passages"), arr}});
+  });
 }

@@ -20,6 +20,10 @@ Rectangle {
     signal importRequested()
     signal deleteSourceRequested(var source)
     signal passageRequested(var passage)
+    signal mapRequested(string sourceId)
+    // Remembered facts (2.3)
+    signal factAddRequested()
+    signal factEditRequested(var fact)
 
     color: theme.surface
 
@@ -75,6 +79,7 @@ Rectangle {
             spacing: 16
             Text { textFormat: Text.StyledText; text: "<b>" + page.conversations.length + "</b> chat" + (page.conversations.length === 1 ? "" : "s"); color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
             Text { textFormat: Text.StyledText; text: "<b>" + page.store.sources.length + "</b> in memory"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+            Text { textFormat: Text.StyledText; text: "<b>" + page.store.factCount + "</b> remembered" + (page.store.candidateCount ? " · <b>" + page.store.candidateCount + "</b> to review" : ""); color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
             Text { textFormat: Text.StyledText; text: "Stored on <b>this device</b>"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
             Text { textFormat: Text.StyledText; text: "Created <b>" + page.formatDate(page.project ? page.project.createdAt : 0) + "</b>"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
         }
@@ -112,6 +117,17 @@ Rectangle {
                         onImportRequested: page.importRequested()
                         onDeleteRequested: function (source) { page.deleteSourceRequested(source) }
                         onPassageRequested: function (passage) { page.passageRequested(passage) }
+                        onMapRequested: function (sourceId) { page.mapRequested(sourceId) }
+                    }
+
+                    // Remembered facts (2.3): across the top, under memory
+                    FactsCard {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: body.columns
+                        store: page.store
+                        theme: page.theme
+                        onAddRequested: page.factAddRequested()
+                        onEditRequested: function (fact) { page.factEditRequested(fact) }
                     }
 
                     // Chats

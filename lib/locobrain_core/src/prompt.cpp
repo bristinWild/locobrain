@@ -22,6 +22,11 @@ std::vector<ChatMessage> assemble_prompt(const PromptOptions& options, const std
     if (!system.empty()) system += "\n\n";
     system += "Instructions for this project:\n" + project;
   }
+  if (!options.facts.empty()) {
+    if (!system.empty()) system += "\n\n";
+    system += "Remembered about this project (confirmed by the user):";
+    for (const auto& f : options.facts) system += "\n- " + f;
+  }
   if (!options.memory.empty()) {
     if (!system.empty()) system += "\n\n";
     system +=

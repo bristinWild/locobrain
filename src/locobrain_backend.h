@@ -8,9 +8,11 @@
 #include <string>
 #include <thread>
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
+#include <QTimer>
 
 #include "locobrain_core/turns.h"
 #include "logos_module_context.h"
@@ -73,10 +75,26 @@ public:
   QString browseFolder(QString path) override;
   QString searchMemory(QString projectId, QString query) override;
   QString checkEmbeddings() override;
+  QString projectOpened(QString projectId) override;
+  QString listFacts(QString projectId) override;
+  QString addFact(QString projectId, QString text) override;
+  QString updateFact(QString id, QString text) override;
+  QString setFactStatus(QString id, QString status) override;
+  QString deleteFact(QString id) override;
+  QString setProjectLearning(QString projectId, QString mode) override;
+  QString memoryMap(QString projectId) override;
+  QString sourcePassages(QString sourceId) override;
+
+  // Tests only: wait until the learner has nothing queued or running.
+  void waitForLearning(int timeoutMs);
 
   // Tests only: wait for a running import to end (then its result is queued
   // to this thread: process events to see it in importJson).
   void waitForImport();
+  // Automatic refresh (2.3): every imported folder is re-checked this often
+  // (tests shorten it), and a project's folders when it is opened.
+  int autoRefreshMs = 5 * 60 * 1000;
+  int openRecheckMs = 60 * 1000;   // not again within this after opening
   // Tests only: the embedding model in use ("" = none yet).
   std::string embeddingModel();
 
@@ -105,7 +123,10 @@ private:
 
   // Runs a folder import or refresh on its own thread, with its own Store
   // (SQLite connection); progress and the result come back queued.
-  QString startImport(const QString& projectId, const QString& path, const QString& refreshId);
+  QString startImport(const QString& projectId, const QString& path, const QString& refreshId, bool automatic = false);
+  // Queues the folders of one project ("" = all) for a quiet refresh.
+  void queueAutoRefresh(const QString& projectId);
+  void runAutoRefresh();
   void publishImport(const QJsonObject& o);
   void stopImport();
   bool importBusyFor(const QString& projectId, const QString& sourceId) const;
@@ -130,6 +151,17 @@ private:
   // Ends the searching phase early (Stop, chat deleted, closing).
   void cancelSearch();
 
+  // Learning (2.3): after a complete answer, a job goes to learnThread_,
+  // which asks a local model in Ollama for facts (its own Store).
+  struct LearnJob {
+    std::string projectId, conversationId, answerId;
+  };
+  void startLearner();
+  void stopLearner();
+  void queueLearning(const QString& answerId);
+  void learnLoop(const std::string& dbPath);
+  void learnOne(locobrain_core::Store& store, const LearnJob& job);
+
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;
   std::unique_ptr<GatewayTransport> transport_;   // the real one (owned) when hosted
@@ -153,6 +185,11 @@ private:
   std::atomic<bool> importRunning_{false};
   QString importProjectId_;
   QString importSourceId_;
+  bool importAuto_ = false;
+  quint64 importSeq_ = 0;         // results of a cancelled import are ignored
+  QTimer autoTimer_;
+  QStringList autoQueue_;         // folder source ids waiting for a quiet refresh
+  QHash<QString, qint64> openedAt_;
   // The embedder
   std::thread embedThread_;
   std::mutex embedMx_;
@@ -160,4 +197,12 @@ private:
   bool embedWake_ = false;
   std::atomic<bool> embedStop_{false};
   std::string embedModel_;        // guarded by embedMx_
+  // The learner
+  std::thread learnThread_;
+  std::mutex learnMx_;
+  std::condition_variable learnCv_;
+  std::vector<LearnJob> learnQueue_;   // guarded by learnMx_
+  bool learnBusy_ = false;             // guarded by learnMx_
+  std::atomic<bool> learnStop_{false};
+  quint64 learnSeq_ = 0;
 };

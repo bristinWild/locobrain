@@ -16,6 +16,8 @@
 #include <string_view>
 #include <vector>
 
+#include "locobrain_core/prompt.h"
+
 namespace locobrain_core {
 
 struct HttpReply {
@@ -46,6 +48,15 @@ std::vector<std::vector<float>> parse_embeddings(std::string_view embed_json);
 // embeddinggemma, all-minilm. nullopt if none is installed.
 std::optional<std::string> pick_embedding_model(const std::vector<std::string>& installed);
 
+// The text of an /api/chat reply ({"message": {"content": "…"}}); nullopt if
+// malformed. JSON escapes, \u ones included, are decoded.
+std::optional<std::string> parse_chat_content(std::string_view chat_json);
+
+// A chat model in Ollama for background work (learning facts, 2.3): the one
+// the chat used if Ollama has it ("ollama/qwen2.5:3b" → "qwen2.5:3b"), else
+// the first installed model that isn't an embedding model.
+std::optional<std::string> pick_chat_model(const std::vector<std::string>& installed, const std::string& preferred);
+
 // What a model is given for a passage and for a question. Some models want a
 // task prefix ("search_document: " / "search_query: " for nomic-embed-text).
 std::string passage_input(const std::string& model, const std::string& heading, const std::string& text);
@@ -65,6 +76,11 @@ class Ollama {
                                                  const std::atomic<bool>* cancel = nullptr) const;
 
   // One vector per input, or nullopt (error set).
+  // A whole reply (not streamed), or nullopt (error set). Temperature 0.
+  std::optional<std::string> chat(const std::string& model, const std::vector<ChatMessage>& messages,
+                                  std::string* error, int timeout_ms = 120000,
+                                  const std::atomic<bool>* cancel = nullptr) const;
+
   std::optional<std::vector<std::vector<float>>> embed(const std::string& model, const std::vector<std::string>& inputs,
                                                        std::string* error, int timeout_ms = 60000,
                                                        const std::atomic<bool>* cancel = nullptr) const;

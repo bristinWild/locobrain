@@ -72,6 +72,9 @@ Item {
                 onImportRequested: importDialog.openAt("")
                 onDeleteSourceRequested: function (source) { deleteSourceDialog.source = source; deleteSourceDialog.open() }
                 onPassageRequested: function (passage) { passageDialog.show(passage) }
+                onMapRequested: function (sourceId) { appStore.openMap(sourceId) }
+                onFactAddRequested: factDialog.openFor("", "")
+                onFactEditRequested: function (fact) { factDialog.openFor(fact.id, fact.text) }
             }
             ChatPage {
                 anchors.fill: parent
@@ -82,6 +85,13 @@ Item {
                 onCopyRequested: function (text) { root.copyText(text) }
                 // LocoBrain never opens a link from an answer by itself.
                 onLinkRequested: function (url) { root.copyText(url, "Link copied. Paste it in your browser to open it.") }
+                onPassageRequested: function (passage) { passageDialog.show(passage) }
+                onRememberRequested: function (text) { factDialog.openFor("", text) }
+            }
+            MapPage {
+                anchors.fill: parent
+                visible: appStore.page === "map"
+                store: appStore; theme: appTheme
                 onPassageRequested: function (passage) { passageDialog.show(passage) }
             }
             SetupPage {
@@ -227,6 +237,29 @@ Item {
         id: passageDialog
         theme: appTheme
         onCopyRequested: function (text) { root.copyText(text) }
+        onMapRequested: function (sourceId) { appStore.openMap(sourceId) }
+    }
+
+    // Remember this / edit a fact (2.3): one sentence, up to 500 characters.
+    TextPromptDialog {
+        id: factDialog
+        property string factId: ""
+        function openFor(id, text) {
+            factId = id
+            title = id ? "Edit fact" : "Remember this"
+            confirmText = id ? "Save" : "Remember"
+            var t = String(text || "").replace(/\s+/g, " ").trim()
+            openWith(t.length > 500 ? t.slice(0, 497) + "…" : t)
+        }
+        theme: appTheme
+        label: "Fact"
+        placeholder: "e.g. Releases are tagged from main"
+        maxLength: 500
+        onSubmitted: function (text) {
+            var done = function (ok, err) { if (ok) factDialog.close(); else factDialog.error = err }
+            if (factId) appStore.updateFact(factId, text, done)
+            else appStore.addFact(text, done)
+        }
     }
 
     ConfirmDialog {

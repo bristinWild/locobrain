@@ -31,6 +31,9 @@ struct PromptOptions {
   // Passages from the project's memory for this question (2.1), already
   // chosen to fit their own budget. Added to the system text.
   std::vector<MemoryPassage> memory;
+  // Facts the user confirmed for this project (2.3), relevant to this
+  // question. Added before the passages.
+  std::vector<std::string> facts;
 };
 
 // The base system text LocoBrain sends with every chat.
