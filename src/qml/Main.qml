@@ -55,20 +55,32 @@ Item {
             Layout.fillHeight: true
 
             WelcomePage {
+                id: welcomePage
                 anchors.fill: parent
                 visible: appStore.page === "home" || (appStore.page === "project" && !appStore.currentProject)
                 store: appStore; theme: appTheme
                 onNewProjectRequested: newProjectDialog.openWith("")
             }
             ProjectPage {
+                id: projectPage
                 anchors.fill: parent
                 visible: appStore.page === "project" && !!appStore.currentProject
                 store: appStore; theme: appTheme
                 project: appStore.currentProject
                 onRenameRequested: renameDialog.openWith(appStore.currentProject ? appStore.currentProject.name : "")
                 onDeleteRequested: deleteDialog.open()
+                onAddNoteRequested: noteDialog.openNew()
+                onEditNoteRequested: function (source) { noteDialog.openEdit(source) }
+                onImportRequested: importDialog.openAt("")
+                onDeleteSourceRequested: function (source) { deleteSourceDialog.source = source; deleteSourceDialog.open() }
+                onPassageRequested: function (passage) { passageDialog.show(passage) }
+                onMapRequested: function (sourceId) { appStore.openMap(sourceId) }
+                onFactAddRequested: factDialog.openFor("", "")
+                onFactEditRequested: function (fact) { factDialog.openFor(fact.id, fact.text) }
+                onCopyRequested: function (text, message) { root.copyText(text, message) }
             }
             ChatPage {
+                id: chatPage
                 anchors.fill: parent
                 visible: appStore.page === "chat" && !!appStore.conversation
                 store: appStore; theme: appTheme
@@ -77,18 +89,37 @@ Item {
                 onCopyRequested: function (text) { root.copyText(text) }
                 // LocoBrain never opens a link from an answer by itself.
                 onLinkRequested: function (url) { root.copyText(url, "Link copied. Paste it in your browser to open it.") }
+                onPassageRequested: function (passage) { passageDialog.show(passage) }
+                onRememberRequested: function (text) { factDialog.openFor("", text) }
+            }
+            MapPage {
+                id: mapPage
+                anchors.fill: parent
+                visible: appStore.page === "map"
+                store: appStore; theme: appTheme
+                onPassageRequested: function (passage) { passageDialog.show(passage) }
             }
             SetupPage {
+                id: setupPage
                 anchors.fill: parent
                 visible: appStore.page === "setup"
                 store: appStore; theme: appTheme
                 onCopyRequested: function (text) { root.copyText(text) }
             }
             SettingsPage {
+                id: settingsPage
                 anchors.fill: parent
                 visible: appStore.page === "settings"
                 store: appStore; theme: appTheme
+                onCopyRequested: function (text) { root.copyText(text) }
             }
+
+            PageFade { target: welcomePage }
+            PageFade { target: projectPage }
+            PageFade { target: chatPage }
+            PageFade { target: mapPage }
+            PageFade { target: setupPage }
+            PageFade { target: settingsPage }
 
             Toast {
                 id: toast
@@ -101,10 +132,18 @@ Item {
         }
     }
 
+    // Locked (2.4): the passphrase screen covers everything.
+    LockScreen {
+        anchors.fill: parent
+        visible: appStore.locked
+        store: appStore; theme: appTheme
+        z: 20
+    }
+
     // Startup / failure overlay: until the backend reports ready.
     Rectangle {
         anchors.fill: parent
-        visible: !appStore.ready
+        visible: !appStore.ready && !appStore.locked
         color: appTheme.sidebar
         ColumnLayout {
             anchors.centerIn: parent
@@ -201,5 +240,59 @@ Item {
         message: "This deletes the project and all its chats from this device. It can't be undone."
         confirmText: "Delete project"
         onConfirmed: if (appStore.currentProject) appStore.deleteProject(appStore.currentProject.id)
+    }
+
+    // ── Memory (2.1) ─────────────────────────────────────────────────────────
+    ImportFolderDialog { id: importDialog; theme: appTheme; store: appStore }
+
+    NoteDialog {
+        id: noteDialog
+        theme: appTheme
+        onSubmitted: function (sourceId, title, body) {
+            var done = function (ok, err) { if (ok) noteDialog.close(); else noteDialog.error = err }
+            if (sourceId) appStore.updateNote(sourceId, title, body, done)
+            else appStore.addNote(title, body, done)
+        }
+    }
+
+    PassageDialog {
+        id: passageDialog
+        theme: appTheme
+        onCopyRequested: function (text) { root.copyText(text) }
+        onMapRequested: function (sourceId) { appStore.openMap(sourceId) }
+    }
+
+    // Remember this / edit a fact (2.3): one sentence, up to 500 characters.
+    TextPromptDialog {
+        id: factDialog
+        property string factId: ""
+        function openFor(id, text) {
+            factId = id
+            title = id ? "Edit fact" : "Remember this"
+            confirmText = id ? "Save" : "Remember"
+            var t = String(text || "").replace(/\s+/g, " ").trim()
+            openWith(t.length > 500 ? t.slice(0, 497) + "…" : t)
+        }
+        theme: appTheme
+        label: "Fact"
+        placeholder: "e.g. Releases are tagged from main"
+        maxLength: 500
+        onSubmitted: function (text) {
+            var done = function (ok, err) { if (ok) factDialog.close(); else factDialog.error = err }
+            if (factId) appStore.updateFact(factId, text, done)
+            else appStore.addFact(text, done)
+        }
+    }
+
+    ConfirmDialog {
+        id: deleteSourceDialog
+        property var source: null
+        theme: appTheme
+        title: source ? "Remove “" + source.title + "” from memory?" : "Remove from memory?"
+        message: source && source.kind === "folder"
+                 ? "LocoBrain forgets what it read from this folder. The folder itself on your disk isn't touched. You can import it again later."
+                 : "This deletes the note from this device. It can't be undone."
+        confirmText: "Remove"
+        onConfirmed: if (source) appStore.deleteSource(source.id)
     }
 }

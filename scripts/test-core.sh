@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build locobrain_core on its own and run its unit tests.
-# Uses Nix for cmake and SQLite unless LOCOBRAIN_NO_NIX=1 (then the system's).
+# Uses Nix for cmake and SQLCipher unless LOCOBRAIN_NO_NIX=1 (then the system's).
 # Any failure (configure, build or test) exits non-zero: a failed build must
 # never run an older test binary.
 set -euo pipefail
@@ -18,10 +18,12 @@ configure_and_run() {
 if [[ "${LOCOBRAIN_NO_NIX:-0}" == "1" ]]; then
   configure_and_run
 else
-  # SQLite's headers (dev output) and library (out output) from nixpkgs.
-  sqlite_dev="$(nix build --no-link --print-out-paths nixpkgs#sqlite.dev)"
-  sqlite_out="$(nix build --no-link --print-out-paths nixpkgs#sqlite.out)"
+  # SQLCipher's headers (dev output), library (out output) and OpenSSL from nixpkgs.
+  sqlite_dev="$(nix build --no-link --print-out-paths nixpkgs#sqlcipher.dev)"
+  sqlite_out="$(nix build --no-link --print-out-paths nixpkgs#sqlcipher.out)"
+  ssl_dev="$(nix build --no-link --print-out-paths nixpkgs#openssl.dev)"
+  ssl_out="$(nix build --no-link --print-out-paths nixpkgs#openssl.out)"
   export -f configure_and_run; export here build
   nix shell nixpkgs#cmake --command bash -c \
-    "set -euo pipefail; configure_and_run -DCMAKE_PREFIX_PATH='$sqlite_dev;$sqlite_out'"
+    "set -euo pipefail; configure_and_run -DCMAKE_PREFIX_PATH='$sqlite_dev;$sqlite_out;$ssl_dev;$ssl_out'"
 fi

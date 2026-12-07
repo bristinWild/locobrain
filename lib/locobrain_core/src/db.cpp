@@ -1,6 +1,6 @@
 #include "locobrain_core/db.h"
 
-#include <sqlite3.h>
+#include "locobrain_core/sqlite.h"
 
 #include <filesystem>
 #include <utility>
@@ -20,7 +20,7 @@ namespace {
 
 }  // namespace
 
-Db::Db(const std::string& path) {
+Db::Db(const std::string& path, const std::string& key) {
   const bool on_disk = path != ":memory:" && !path.empty();
   const bool existed = on_disk && std::filesystem::exists(path);
   if (sqlite3_open_v2(path.c_str(), &db_,
@@ -36,6 +36,19 @@ Db::Db(const std::string& path) {
     throw DbError(msg);
   }
   sqlite3_busy_timeout(db_, 5000);
+  if (!key.empty() && sqlite3_key(db_, key.data(), static_cast<int>(key.size())) != SQLITE_OK) {
+    sqlite3_close(db_);
+    db_ = nullptr;
+    throw DbError("set passphrase");
+  }
+  // The first read proves the key (or that the file isn't encrypted).
+  if (sqlite3_exec(db_, "SELECT count(*) FROM sqlite_master;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    const int rc = sqlite3_errcode(db_);
+    sqlite3_close(db_);
+    db_ = nullptr;
+    if (rc == SQLITE_NOTADB) throw DbLocked("database is locked");
+    throw DbError("open database: unreadable");
+  }
   exec("PRAGMA foreign_keys = ON;");
   if (on_disk) {
     exec("PRAGMA journal_mode = WAL;");
@@ -65,6 +78,7 @@ void Db::exec(std::string_view sql) {
 Stmt Db::prepare(std::string_view sql) { return Stmt(db_, sql); }
 
 int Db::changes() const { return sqlite3_changes(db_); }
+int64_t Db::last_insert_rowid() const { return sqlite3_last_insert_rowid(db_); }
 
 Stmt::Stmt(sqlite3* db, std::string_view sql) : db_(db) {
   if (sqlite3_prepare_v2(db_, sql.data(), static_cast<int>(sql.size()), &stmt_, nullptr) != SQLITE_OK)
@@ -121,6 +135,20 @@ std::optional<std::string> Stmt::optional_text(int column) const {
 }
 
 int64_t Stmt::integer(int column) const { return sqlite3_column_int64(stmt_, column); }
+
+double Stmt::real(int column) const { return sqlite3_column_double(stmt_, column); }
+
+Stmt& Stmt::bind_blob(int index, const void* data, size_t bytes) {
+  if (sqlite3_bind_blob64(stmt_, index, data, static_cast<sqlite3_uint64>(bytes), SQLITE_TRANSIENT) != SQLITE_OK)
+    fail(db_, "bind blob");
+  return *this;
+}
+
+const void* Stmt::blob(int column) const { return sqlite3_column_blob(stmt_, column); }
+
+size_t Stmt::blob_size(int column) const { return static_cast<size_t>(sqlite3_column_bytes(stmt_, column)); }
+
+bool Stmt::is_null(int column) const { return sqlite3_column_type(stmt_, column) == SQLITE_NULL; }
 
 Transaction::Transaction(Db& db) : db_(db) { db_.exec("BEGIN IMMEDIATE;"); }
 

@@ -31,6 +31,14 @@ logos_module(
         src/logos_gateway_transport.cpp
         src/data_location.h
         src/data_location.cpp
+        src/backup.h
+        src/backup.cpp
+        src/logos_storage_transport.h
+        src/logos_storage_transport.cpp
+        src/mcp.h
+        src/mcp.cpp
+        src/mcp_server.h
+        src/mcp_server.cpp
     INCLUDE_DIRS
         src
     LINK_LIBRARIES
@@ -42,3 +50,6 @@ logos_module(
 # locobrain_backend; MODULE_NAME follows it.)
 target_compile_definitions(${MODULE_NAME}_module_plugin PRIVATE
     LOCOBRAIN_VERSION="${MODULE_VERSION}")
+
+# The helper an agent starts is a small shell script LocoBrain writes into its data folder
+# (the packager only ships libraries); tools/locobrain-mcp.cpp is a compiled equivalent for development.

@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
-// Project home (approved design): header, meta row, chats, and the project's
-// instructions, model and data location.
+// Project home (approved design): header, meta row, the project's memory
+// (2.1), chats, and the project's instructions, model and data location.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,6 +14,18 @@ Rectangle {
     property string loadedId: ""
     signal renameRequested()
     signal deleteRequested()
+    // Memory (2.1)
+    signal addNoteRequested()
+    signal editNoteRequested(var source)
+    signal importRequested()
+    signal deleteSourceRequested(var source)
+    signal passageRequested(var passage)
+    signal mapRequested(string sourceId)
+    // Remembered facts (2.3)
+    signal factAddRequested()
+    signal factEditRequested(var fact)
+    // Agents (3.1)
+    signal copyRequested(string text, string message)
 
     color: theme.surface
 
@@ -52,13 +64,7 @@ Rectangle {
                     Accessible.role: Accessible.Heading
                 }
             }
-            Rectangle {
-                implicitHeight: 36; implicitWidth: privRow.implicitWidth + 28; radius: 18
-                color: "transparent"; border.color: page.theme.borderControl
-                Row { id: privRow; anchors.centerIn: parent; spacing: 6
-                    Text { text: "🔒"; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "Private"; color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
-            }
+            StatusPill { theme: page.theme; tone: page.store.connectable ? "open" : "private"; text: page.store.connectable ? "Connectable" : "Private" }
             PillButton { theme: page.theme; small: true; text: "Rename"; onClicked: page.renameRequested() }
             PillButton { theme: page.theme; kind: "primary"; icon: "plus"; text: "New chat"; enabled: page.store.ready; onClicked: page.store.newChat() }
         }
@@ -68,6 +74,8 @@ Rectangle {
             Layout.leftMargin: 28; Layout.bottomMargin: 14
             spacing: 16
             Text { textFormat: Text.StyledText; text: "<b>" + page.conversations.length + "</b> chat" + (page.conversations.length === 1 ? "" : "s"); color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+            Text { textFormat: Text.StyledText; text: "<b>" + page.store.sources.length + "</b> in memory"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+            Text { textFormat: Text.StyledText; text: "<b>" + page.store.factCount + "</b> remembered" + (page.store.candidateCount ? " · <b>" + page.store.candidateCount + "</b> to review" : ""); color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
             Text { textFormat: Text.StyledText; text: "Stored on <b>this device</b>"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
             Text { textFormat: Text.StyledText; text: "Created <b>" + page.formatDate(page.project ? page.project.createdAt : 0) + "</b>"; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
         }
@@ -93,6 +101,39 @@ Rectangle {
                     columns: width > 760 ? 2 : 1
                     columnSpacing: 20
                     rowSpacing: 20
+
+                    // Memory (2.1): across the top
+                    MemoryCard {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: body.columns
+                        store: page.store
+                        theme: page.theme
+                        onAddNoteRequested: page.addNoteRequested()
+                        onEditNoteRequested: function (source) { page.editNoteRequested(source) }
+                        onImportRequested: page.importRequested()
+                        onDeleteRequested: function (source) { page.deleteSourceRequested(source) }
+                        onPassageRequested: function (passage) { page.passageRequested(passage) }
+                        onMapRequested: function (sourceId) { page.mapRequested(sourceId) }
+                    }
+
+                    // Remembered facts (2.3): across the top, under memory
+                    FactsCard {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: body.columns
+                        store: page.store
+                        theme: page.theme
+                        onAddRequested: page.factAddRequested()
+                        onEditRequested: function (fact) { page.factEditRequested(fact) }
+                    }
+
+                    // Agents (3.1) and their activity (3.2)
+                    AgentsCard {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: body.columns
+                        store: page.store
+                        theme: page.theme
+                        onCopyRequested: function (text, message) { page.copyRequested(text, message) }
+                    }
 
                     // Chats
                     ColumnLayout {
@@ -241,7 +282,7 @@ Rectangle {
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
                                 spacing: 6
                                 Text { text: "Where this project lives"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
-                                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "On this device only. No agent or app outside LocoBrain can read it."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+                                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: page.store.connectable ? "On this device only. Agents you connected under Agents can read it; nothing else outside LocoBrain can." : "On this device only. No agent or app outside LocoBrain can read it."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
                                 PillButton { Layout.topMargin: 6; theme: page.theme; small: true; kind: "danger"; text: "Delete project"; onClicked: page.deleteRequested() }
                             }
                         }

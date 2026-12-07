@@ -2,7 +2,7 @@
 
 The working document for building LocoBrain. The product design lives in [README.md](../README.md) (V1 design); this guide says **what we build, in what order, how, and how we know it's done**. Update it as decisions are made.
 
-> **Current phase: Phase 1, the chat interface and the Basecamp app UI.** Memory, retrieval, MCP and sync come later (section 9).
+> **Current phase: Phase 3, agents.** 0.3.0 adds local MCP for agents and the access log (3.1, 3.2). Phase 2 is built: 0.2.4 has sources and keyword search (2.1), meaning search (2.2), remembered facts and self-learning (2.3), automatic refresh of imported folders, the memory map, and encryption at rest with a passphrase (2.4), and backup to Logos Storage (2.6). Delivery sync and the agent features come next (section 9).
 
 ---
 
@@ -16,7 +16,7 @@ The working document for building LocoBrain. The product design lives in [README
 6. [UI](#6-ui)
 7. [Repository layout](#7-repository-layout)
 8. [Phase 1 milestones](#8-phase-1-milestones)
-9. [Later phases](#9-later-phases)
+9. [Phase 2 and 3: memory and agents](#9-phase-2-and-3-memory-and-agents)
 10. [Engineering rules](#10-engineering-rules)
 11. [Build, run, test](#11-build-run-test)
 12. [Decisions log](#12-decisions-log)
@@ -174,6 +174,49 @@ Forward-compatible with the README (V1) section 6 (same table names and ids, so 
 | `messages` | id, conversation_id, role (`system` / `user` / `assistant`), content, model, status (`complete` / `streaming` / `stopped` / `error`), error, created_at |
 | `settings` | key, value (default_model, …) |
 
+### Memory schema (2, from 2.1)
+Added by migration 2; follows README §6.
+
+| Table | Columns |
+|---|---|
+| `sources` | id, project_id, parent_id (a file's folder; null for notes and folders), kind (`note` / `folder` / `file`), title, path_or_ref (folder: absolute root; file: path inside it), body (notes), content_hash (FNV-1a, to spot changed files), bytes, status (`ready` / `importing` / `error`), error, author, created_at, updated_at |
+| `chunks` | id (integer, the FTS rowid), source_id, project_id, position, heading (file path or note title, then the Markdown section), line_start, line_end, text, embedding (2.2), embedding_model (2.2) |
+| `chunks_fts` | FTS5 index over `chunks(text, heading)`, `unicode61 remove_diacritics 2`, kept in step by triggers (also on cascade deletes) |
+| `messages.citations` | JSON: the passages an answer was given (`[{n, sourceId, rootId, title, kind, path, heading, lineStart, lineEnd, label, text}]`) |
+
+**Import** (`locobrain_core/importer.*`) runs on its own thread with its own connection (WAL lets the chat keep writing). It walks the folder without following symlinks; skips hidden entries, dependency and build folders, keys and certificates, binaries and generated text, and what the root `.gitignore` lists (a subset: no negations); keeps valid UTF-8 without NUL bytes; limits: 512 KB per file, 5,000 files and 64 MB of text per folder, 200,000 entries walked. Files are split into passages of about 1,200 bytes (never over 2,400), at blank lines, and at headings in Markdown; line numbers are kept. From 2.2 a passage's heading is the chain of Markdown headings above it (`docs/releases/v0.3.0.md › Forumer 0.3.0 › Not supported`) and labels show it: in testing, a passage from the 0.3.0 notes that only said "use Forumer 0.2.7" led the model to call 0.2.7 the latest. The splitter's version is part of each file's hash (`-s2`), so Refresh re-splits files split by an older version. Refresh compares hashes: changed files re-split, new ones added, missing ones removed (only when the whole folder was read). The home folder and `/` are refused.
+
+**Search** (`locobrain_core/memory.*`): the question's words minus common ones (16 at most), stemmed lightly ("documented" → "document*") and widened with a few related words ("version"/"latest"/"launched" → "release", "tested" → "test"), ORed into an FTS5 query scoped by `project_id`. The candidates are then **re-ranked** (found in Basecamp testing on the Forumer repo, 2026-12-07: plain `bm25` picked passages that repeated one word): how many of the question's words a passage has, each weighted by how rare it is in the project (so the project's own name counts for little); a file whose name matches a word (`metadata.json`, `docs/releases/…`); overview files (README, `metadata.json`, `package.json`, …) and notes slightly first; and for "latest / newest / current" questions, the highest version in a file path (`v0.3.0` over `v0.2.7`). Checked on the Forumer repo with the questions asked in testing: before, `metadata.json` and the newest release notes never came up; after, they come first for the version questions, and the RLN and testnet questions get the docs and release notes that answer them. A turn keeps the best passages within 1,500 tokens, at most 2 per file and 6 in all; with fewer than 2 hits it searches again with the previous question added (follow-ups).
+
+**Meaning search** (2.2, `locobrain_core/ollama.*`, `memory.*`, backend `embedLoop`): AI Gateway has no embeddings method, so LocoBrain asks **Ollama on this computer** directly: `GET /api/tags` to see what's installed, `POST /api/embed` (`truncate: true`, `keep_alive: 10m`). A small blocking HTTP/1.1 client over a socket (Content-Length and chunked replies; timeouts; cancellable every 100 ms) that only ever connects to a loopback address: `OLLAMA_HOST` is honoured only if it names this computer, else `127.0.0.1:11434`. The model is picked from what's installed: `nomic-embed-text` (274 MB, 2K context; preferred), then `mxbai-embed-large`, `bge-m3`, `snowflake-arctic-embed2`, `snowflake-arctic-embed`, `embeddinggemma`, `all-minilm`, with each model's task prefixes (`search_document:` / `search_query:` for nomic).
+- A background thread with its own connection embeds passages that have no vector from the current model, 16 at a time, and stores them normalised as float32 (`chunks.embedding`, `embedding_model`). It re-checks Ollama every 30 s while off and every 2 min when done, and at once after an import, a note, or *Check again*. Switching model re-embeds everything; vectors from another model are ignored.
+- **A turn starts at once** (`begin_turn` stores the question and the empty answer); if the project has vectors and the question has at least 2 searchable words, the question is embedded on its own thread (up to 30 s, cancellable) while `streamJson` says `stage: "searching"` and the view shows *Searching memory…*; then `prepare_turn` searches memory, builds the prompt, saves the citations, and the answer starts. Found in Basecamp testing (2026-12-07): with a 4 s limit on the backend thread every question timed out, because Ollama unloads the embedding model to load the chat model and needs a few seconds to load it again. Stop, deleting the chat or project, and closing the app all end the searching phase at once. Vector search is brute force over the project's vectors (a few thousand passages take milliseconds), keeping those above a similarity floor (0.45 for nomic). Keyword and meaning results are fused with reciprocal rank fusion (k = 60), then picked as before. Any failure falls back to keyword search, never to an error.
+- State for the view: `embedJson` (`checking`, `offline`, `noModel`, `indexing`, `ready`, `error`). Logs: state changes with model names and counts, never text.
+
+### Memory schema (3, from 2.3)
+Added by migration 3.
+
+| Table / column | Content |
+|---|---|
+| `projects.learning` | `off` / `review` (default) / `auto`: what happens to facts learned from chats |
+| `sources.file_size`, `sources.mtime` | A file's size and modification time when last read, so a refresh can skip it without reading |
+| `facts` | id, project_id, text (≤ 500 chars), status (`candidate` / `active` / `rejected`), origin (`user` / `answer` / `manual`), conversation_id (set null when the chat is deleted), message_id, embedding, embedding_model, created_at, updated_at. Deleting the project deletes its facts. |
+
+**Automatic refresh** (backend `queueAutoRefresh` / `runAutoRefresh`): every imported folder is re-checked every 5 minutes, and a project's folders when it is opened (`projectOpened`, at most once a minute per project). A file whose size, modification time and splitter version haven't changed is skipped without being read, so a quiet check of the Forumer repo reads nothing. Quiet checks run one at a time like any import, never show progress, and only say something (a toast, a log line) when files changed. A manual Import or Refresh stops a quiet check and takes over; stale progress from the stopped one is ignored (`importSeq_`). Folders that no longer exist are skipped, not removed.
+
+**Remembered facts and self-learning** (2.3, `locobrain_core/facts.*`, backend `learnLoop`):
+- After each **complete** answer, a background thread asks a chat model in **Ollama directly** (`POST /api/chat`, `stream: false`, temperature 0) for up to 3 facts worth keeping, given the question, the answer, the passages it cited and the facts already known. Not through AI Gateway: its `Gateway` runs one job at a time, so learning would queue behind (or block) the user's next answer. Same loopback-only client as meaning search; the model is the one that wrote the answer if Ollama has it, else the first installed chat model (embedding models skipped).
+- The model answers with `USER:` lines (something the user said) and `SOURCES:` lines (something the cited passages say). **Checks before anything is kept** (`vet_learned`): at least 60% of a fact's words must appear in the user's message (USER) or in the cited passages (SOURCES); questions, too short or too long lines, and duplicates of any known fact (also rejected ones) are dropped. So an answer's guess never becomes a fact on its own.
+- **Modes per project:** *Off*; *Ask me first* (default: everything waits as a candidate on the project page: Accept, Edit, Reject; rejected facts are never proposed again); *Automatically* (what the user said becomes active at once; facts from sources still wait for review).
+- **Remember this** on any answer, and **+ Fact** on the project page, add an active fact written by the user.
+- Active facts are embedded like passages and picked per question (shared words, plus meaning when on; 400 tokens, 8 at most); they go into the prompt as "Remembered about this project (confirmed by the user)" ahead of the passages, and show in the answer's sources as ★ chips.
+- State for the view: `learnJson` (`learning` / `done` / `error`, with counts); the view shows a toast when something was added. Logs: counts and the model name, never the facts.
+
+**Memory map** (`locobrain_core/map.*`, slot `memoryMap`): a picture of a project's memory, opened from the Memory card (**Map**), from a source row (that note or folder), or from a passage (**Show on map**).
+- With meaning search on, each note or file is the mean of its passage vectors; documents are grouped with spherical k-means (k ≈ √(n / 2.5), 1 to 9, fixed seed so the map is the same each time) and each group is named by its most distinctive words (two, not shared with a bigger group; filler, code noise and very long words left out). Each document links to its two closest neighbours above 0.55 similarity; groups link where their documents do. Without vectors, documents are grouped by top folder (notes together) and there are no links.
+- Layout in the core: groups placed by a small force simulation (linked ones pulled together, none overlapping), documents on a sunflower ring inside their group around the name, active facts placed in the group they're closest to. At most 600 documents (the rest counted in `hiddenDocs`).
+- The view (`MapPage.qml`) draws groups as blobs (`QtQuick.Shapes`), links on one Canvas and documents and facts as items, all in screen space; pan by dragging, zoom with the wheel, a pinch or the buttons. Clicking a group lists its words and documents; a document shows its neighbours and its passages (`sourcePassages`), each opening the passage view; a folder outlines its files. Takes milliseconds for the Forumer repo (157 files).
+
 Rules:
 - **Migrations:** numbered, forward-only, run at startup in a transaction; `meta.schema_version` records the current one.
 - **Streaming writes:** create the assistant row as `streaming`, append chunks in memory, write the final text once (and periodically, e.g. every 2 s, so a crash loses little). On startup, any row still `streaming` becomes `stopped`.
@@ -190,11 +233,14 @@ Rules:
 | Property | Content |
 |---|---|
 | `appVersion`, `ready`, `status`, `dataPath` | Startup state and where the database is |
-| `projectsJson` | Every project, most recently active first (with `chatCount`) |
+| `projectsJson` | Every project, most recently active first (with `chatCount`; `sourceCount`, `passageCount` from 2.1; `learning`, `factCount`, `candidateCount` from 2.3) |
 | `defaultModel` | LocoBrain's default chat model, `""` = AI Gateway's choice (1.5; saved in the `settings` table) |
 | `gatewayJson` | AI Gateway as the backend sees it (1.7): `{state, models, remoteCount, connectorCount, gatewayDefault, diag}`; `""` until the first check |
-| `streamJson` | The answer being written, or the last one that ended (1.7): `{messageId, conversationId, content, model, status, error}` |
+| `streamJson` | The answer being written, or the last one that ended (1.7): `{messageId, conversationId, content, model, status, error}`; from 2.2 also `stage` (`"searching"` while the question is matched against memory) and `citations` (the answer's memory passages, which startTurn no longer returns) |
 | `theme` | `light` (default), `dark` or `system` (1.6; saved in the `settings` table) |
+| `embedJson` | Meaning search (2.2): `{state: checking / offline / noModel / indexing / ready / error, model, done, total, address, error}` |
+| `importJson` | The folder import running, or the last one that ended (2.1): `{projectId, sourceId, title, state, filesTotal, filesDone, added, updated, unchanged, removed, skipped, passages, error}`; `auto` (2.3) is true for a quiet automatic refresh |
+| `learnJson` | The last learning step (2.3): `{projectId, conversationId, messageId, state: learning / done / error, added, remembered, error, seq}` |
 
 **Slots**
 | Slot | Does |
@@ -209,9 +255,27 @@ Rules:
 | `retryTurn(assistantMessageId, model)` | Replaces the chat's last answer with a fresh one, and starts it |
 | `stopAnswer()` | Stops the answer being written; what arrived is kept as `stopped` (1.7) |
 | `checkGateway()` | Checks AI Gateway now (Check again) (1.7) |
+| `listSources(projectId)`, `getSource(id)`, `addNote`, `updateNote`, `deleteSource` | Memory sources (2.1) |
+| `importFolder(projectId, path)`, `refreshSource(id)`, `cancelImport()` | Folder import in the background, one at a time; follow it in `importJson` (2.1) |
+| `browseFolder(path)` | LocoBrain's folder picker: the folders inside `path` (Basecamp apps can't open the system dialog) (2.1) |
+| `searchMemory(projectId, query)` | What a chat turn would find (2.1; keywords + meaning from 2.2) |
+| `checkEmbeddings()` | Looks for Ollama and an embedding model now (2.2) |
+| `projectOpened(projectId)` | The view opened a project: its folders are re-checked quietly (2.3) |
+| `listFacts(projectId)`, `addFact`, `updateFact`, `setFactStatus(id, active/rejected)`, `deleteFact` | Remembered facts (2.3) |
+| `setProjectLearning(projectId, off/review/auto)` | Learning from chats for one project (2.3) |
+| `memoryMap(projectId)` | The memory map: topics, documents, links, facts and their layout (2.3) |
+| `sourcePassages(sourceId)` | A note's or file's passages in order, first 40 (2.3, for the map) |
+| `encrypted`, `locked` (properties) | The database file is encrypted; it is, and no passphrase was given yet (2.4; `ready` stays false) |
+| `unlock(passphrase)`, `enableEncryption(passphrase)`, `changePassphrase(current, next)`, `lockNow()` | Encryption at rest (2.4). Passphrases are 8 to 256 characters; refused while an answer, import or backup runs |
+| `agentJson` (property) | The agent door (3.1): `{state: off\|listening, socket, helper, helperFound, seq}`; `listening` while unlocked and some project is Connectable; `seq` grows whenever an agent did something |
+| `setProjectPrivacy(projectId, mode)` | `private` or `connectable` (3.1); a Private project refuses every agent at the next call |
+| `createConnection(projectId, label, access, days)`, `listConnections`, `revokeConnection`, `removeConnection` | Per-agent, per-project connections (3.1). `access` is `read` or `read_write`; `days` 0 = never expires. Create returns the token and the paste-ready commands once; only a SHA-256 hash is stored |
+| `listAccess(projectId)`, `clearAccessLog(projectId)` | The access log (3.2): newest 200 entries `{label, action, detail, outcome ok\|denied\|error, at}` |
+| `backupJson` (property) | Backup state (2.6): `{state: checking\|unavailable\|stopped\|ready, busy, phase: snapshot\|uploading\|publishing\|downloading\|restoring, bytes, total, error, last{cid,at,bytes}, count, auto, encrypted, result{kind: backup\|restore, ok, message, auto, seq}}` |
+| `checkBackup()`, `backupNow()`, `restoreBackup(passphrase)`, `restoreBackupFrom(cid, passphrase)`, `setBackupShare(on)`, `setBackupAuto(on)` | Backup to Logos Storage (2.6). Needs encryption on and a running Storage node; one backup or restore at a time |
 
 **How a turn flows**
-1. The view calls `startTurn`. The backend (`locobrain_core::start_turn`) stores the question and a placeholder answer and assembles the prompt: system text, project instructions, the history that fits.
+1. The view calls `startTurn`. The backend (`locobrain_core::start_turn`) stores the question and a placeholder answer and assembles the prompt: system text, project instructions, the project's memory passages for the question (2.1, saved on the answer as its citations), the history that fits.
 2. The backend's `Gateway` sends it to AI Gateway with `minPrivacy: "local"` and follows the job; each new piece of text updates `streamJson`, which the view shows.
 3. The backend saves the answer at most every 1.5 s while it streams, then once with `complete`, `stopped` or `error`.
 4. Closing the app mid-answer stops it (`aboutToUnload`), saved as `stopped`; after a crash, `recover_interrupted()` does the same at the next start.
@@ -290,10 +354,14 @@ locobrain/
 │       ├── MessageItem.qml, Composer.qml, LogoMark.qml
 │       ├── markdown.js          safe Markdown → rich text + code blocks (1.6)
 │       ├── fonts/               DM Sans, JetBrains Mono (OFL) (1.6)
+│       ├── MemoryCard.qml       the project's memory: sources, import progress, search (2.1)
+│       ├── ImportFolderDialog.qml, NoteDialog.qml, PassageDialog.qml   (2.1)
+│       ├── FactsCard.qml        remembered facts and the learning mode (2.3)
+│       ├── MapPage.qml          the memory map (2.3)
 │       ├── PillButton.qml, ModelPicker.qml, Toast.qml
 │       └── TextPromptDialog.qml, ConfirmDialog.qml
 ├── lib/locobrain_core/          C++20 + SQLite; no Qt
-│   ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info
+│   ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info, memory, importer, ollama, facts, map
 │   ├── src/
 │   └── tests/
 ├── contracts/
@@ -322,24 +390,57 @@ Each milestone ends with something runnable. Don't start the next until the curr
 | **1.4** ✅ | **Chat end to end** | Send a message, see the answer stream, stop it, retry it; history persists; a crash mid-stream leaves the message as `stopped`. |
 | **1.5** ✅ | **Gateway states** | Missing gateway, no provider, model missing and provider down each show the right screen or message; *Check again* recovers without restart. |
 | **1.6** ✅ | **Polish** | Markdown + code blocks, keyboard shortcuts, dark theme (light is the default), empty states, auto-titled conversations (first user message, trimmed; model-generated titles optional). |
-| **1.7** (in progress: backend module ✅ in Basecamp 0.4.1, 2026-12-07; CI, catalog, clean install to do) | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
+| **1.7** (backend module ✅ in Basecamp 0.4.1; CI ✅; released as `v0.1.3`, 2026-12-07; catalog and clean install to do) | **Package and ship** | `.lgx` builds for macOS arm64 and Linux x86_64; CI green; listed in `bristin-catalog`; installs and runs on a clean Basecamp alongside AI Gateway. |
 
 **Phase 1 is done** when someone who isn't us installs LocoBrain from the catalog, follows the setup screen, and has a saved multi-turn chat with a local model.
 
 ---
 
-## 9. Later phases
+## 9. Phase 2 and 3: memory and agents
 
-Ordered as in V1's roadmap; each gets its own section here when it starts.
+Decided 2026-12-07: LocoBrain 0.1.3 (tag `v0.1.3`) is the Phase 1 release, chat only. Memory starts with **0.2.0** (2.1); each later milestone is a new 0.2.x. The agent features (Phase 3) follow. Each milestone ends with something runnable in Basecamp.
 
-| Phase | Adds | Key questions to settle first |
+### What the platform gives us (checked 2026-12-07)
+
+| Piece | What we found | Consequence |
 |---|---|---|
-| **2: Memory (v0 core)** | Notes and file import, chunking, embeddings, hybrid retrieval, memory extraction with review, citations in chat, memory browser, **encryption at rest** | Embeddings via gateway or Ollama direct; encryption key (passphrase / keychain / Keycard); default embedding model |
-| **3: Connect** | Privacy modes, tokens, access log, local MCP server (stdio + loopback), split `locobrain_core` into a core module if needed | Can a Basecamp module run in the background and open a socket? |
-| **4: Logos sync** | Encrypted backup/restore via Logos Storage; graph view | Snapshot format; restore UX |
-| **5: Share** | Device sync and peer sharing over Delivery; richer graph; optional remote private providers (Venice) | Conflict handling; what "enhanced mode" sends |
+| **AI Gateway** (core 0.1.10) | Chat only, no embeddings method | Embeddings straight from Ollama's local API (`POST /api/embed`, `nomic-embed-text`), optional: keyword search works without it |
+| **Basecamp sandbox** (0.4.1+) | App QML may import only `QtQuick`, `QtQml`, `QtCore`, `Qt.labs.folderlistmodel`, `Qt.labs.qmlmodels`: no `QtQuick.Dialogs`, so no system file dialog | Folders are picked with LocoBrain's own folder browser, listed by the backend |
+| **Core modules** (`logos-liblogos`) | Run as ordinary subprocesses, no file sandbox | The backend can read the folder the user picks; macOS may ask once before it reads Desktop, Documents or Downloads |
+| **SQLCipher** (nixpkgs) | Built with the same flags as nixpkgs' SQLite, FTS5 included; API-compatible | Encryption at rest without losing keyword search |
+| **Logos Storage** (`storage_module` 3.1.0) | `uploadUrl(file)` → CID; `downloadToUrl(cid, file)`; `namePublish(label, cid)` / `nameResolve` (a stable name that points at the latest CID); events for progress and completion; `advertise=false` keeps a dataset off the DHT | Encrypted project backups: upload the encrypted snapshot, keep the CID, publish "latest" under a name |
+| **Logos Delivery** (`delivery_module` 0.4.0) | `send` / `subscribe` on content topics; reliable channels (`channelCreate`, `channelSend`, `channelMessageReceived`); depends on `rln_module` | Device sync and sharing: announce new backup CIDs to your other devices or a peer, payload encrypted end to end |
 
----
+### Milestones
+
+| # | Milestone | Done when |
+|---|---|---|
+| **2.1** ✅ (Basecamp 0.4.1, 2026-12-07; search re-ranked after testing) | **Sources and keyword memory** | A project has a Memory section: add notes, import a folder or repo (own folder browser; text and code files only; `.gitignore`, `.git`, `node_modules`, build outputs skipped; size limits), refresh and delete. Files are split into passages indexed with SQLite FTS5. Each chat turn searches the project's memory and puts the best passages in the prompt; answers show the sources they used, and a source opens the passage. Search box in the Memory section. Import runs in the background with progress and Cancel. |
+| **2.2** ✅ (Basecamp 0.4.1, 2026-12-07) | **Meaning search** | If Ollama has an embedding model (`nomic-embed-text`), passages are embedded in the background and search combines meaning and keywords (reciprocal rank fusion). Without it, keyword search as in 2.1, and Settings says how to turn meaning search on. `embedding_model` stored per passage; switching model re-embeds. |
+| **2.3** (built 2026-12-07, testing in Basecamp; 0.2.2) | **Remembered facts, self-learning, automatic refresh, memory map** | After each answer a local model proposes facts, checked against what the user said and the cited passages; per project: off, ask first (review list: accept, edit, reject) or automatic. "Remember this" on any answer. Accepted facts go into prompts ahead of passages and show in sources. Facts keep their source (which chat, which message). Imported folders refresh by themselves (every 5 minutes and when a project opens). The memory map (pulled forward from 2.5): topics found by meaning, documents, links, facts. |
+| **2.4** (built 2026-12-07; 0.2.3) | **Encryption at rest** | The database is SQLCipher (AES-256, 4.5.7, built with FTS5). **Passphrase only for now**; the OS keychain is not used. Settings → Security turns it on: the plain database is copied to an encrypted file, checked (integrity, row counts, search index), swapped in, and the plaintext overwritten and deleted. On each start an encrypted database stays locked until the passphrase is typed; Lock now, Change passphrase. No reset: a forgotten passphrase can't be recovered. |
+| **2.6** (built 2026-12-07; 0.2.4) | **Backup to Logos Storage** | Settings → Backup. The backup is the already-encrypted database: a consistent copy is made with SQLite's online backup API (same key, no -wal), checked, uploaded with `uploadUrl(advertise=false)` so it is stored on this node only and not announced to peers, then named `locobrain-backup` with `namePublish`. The newest 3 are kept (older ones `remove`d); the list lives in `backups.json` beside the database. Restore downloads the newest, opens it with the passphrase typed (wrong passphrase or a damaged or newer-schema file changes nothing), keeps the current database as `.before-restore`, swaps the backup in and reopens. Refused when encryption is off. Uses Storage only if it is already running (never starts or configures it). Optional daily automatic backup, only when something changed. |
+| **3.1** (built 2026-12-08; 0.3.0) | **Local MCP** | Projects are **Private** (default; every agent refused) or **Connectable**. Project page → Agents: make it Connectable (with a warning that what an agent reads goes to its model provider), then Connect an agent: a name, Read only or Read and suggest facts, and an expiry. The token (`lbk_` + 192 random bits) is shown once with a paste-ready `claude mcp add …` command and settings JSON for other clients; only its SHA-256 is stored. While unlocked and some project is Connectable, the backend listens on an owner-only Unix socket (private 0700 folder under the temp folder; no network port). The `locobrain-mcp` helper bridges an agent's stdio to that socket. It is a ~25-line shell script (`sh`, `sed`, `nc -U`) that LocoBrain writes into its own data folder and refreshes when it changes (0.3.1): the first Basecamp build showed the lgx packager ships only libraries, so a compiled helper never arrived. `tools/locobrain-mcp.cpp` stays as a compiled equivalent for development. Tools: `recall` (keyword + meaning search; facts and cited passages), `get_project_context`, `list_memories`, and `remember` (read-write only; lands as a **candidate** fact marked "Suggested by <agent>", never active). Every call re-checks the connection (revoked, expired, project switched to Private, locked → refused and closed). Requests run on one worker thread with its own database connection. |
+| **3.2** (built 2026-12-08; 0.3.0) | **Access log** | Every connect, search, read and suggestion is logged per project with agent, action, what was asked (clipped to 200 bytes), outcome (ok, turned down, failed) and time; shown under Agents → Activity; the newest 5,000 are kept; Clear. Revoke or remove a connection from the same card. |
+| **2.5** | **Memory browser and graph** | Browse, edit and delete sources and facts; deleting a source removes what came from it. Entities and relations are extracted with the facts and added to the map (2.3 has topics and documents, not entities). |
+| **2.6** | **Backup to Logos Storage** | Back up a project: encrypted snapshot (key never leaves the device) uploaded with `advertise=false`; CID and time recorded; "latest" published under a name. Restore from a CID or name on any machine with the key. `storage_module` is optional: without it, the button explains what to install. |
+| **2.7** | **Sync over Logos Delivery** | Link another device: after a backup, LocoBrain announces the new CID on the project's private channel; the other device fetches it from Logos Storage and merges. Payloads are encrypted for the linked devices only. Then: share a project read-only with a peer the same way. |
+
+**Phase 3, agents (right after 0.2.0):**
+
+| # | Milestone | Done when |
+|---|---|---|
+| **3.1** | **Local MCP** | `locobrain-mcp` (stdio, C++) gives an agent `recall`, `remember`, `list_sources` for one project. Projects are **Private** (refuses all agents) or **Connectable**; connecting creates a per-agent, per-project token (read-only by default, expiring, revocable). Copy-paste setup for Claude Code and other MCP clients. Agent writes land as candidate facts. |
+| **3.2** | **Access log** | Every agent read and write recorded (which agent, which project, what was asked); shown per project; revoke from there. |
+
+### Decisions for Phase 2
+
+- **One database, project-scoped rows.** Sources, passages and facts carry `project_id`; every query filters by it, so memory never crosses projects.
+- **Keyword search first.** FTS5 needs no model, works offline at once and finds exact names ("PR #58"). Meaning search (2.2) is added on top, not instead.
+- **Passages, not whole files, go to the model.** Small local models have short contexts (Ollama's default is 4096 tokens): about 1500 tokens of memory per turn, at most two passages per file.
+- **Citations are stored with the answer** (`messages.citations`, JSON), so a chat reopened later still shows its sources even if a file changed.
+- **Import never follows symlinks** and reads only the folder the user picked. Paths and file contents never appear in logs.
+- **Logos Storage and Delivery are optional dependencies**, so LocoBrain still installs and chats without them.
 
 ## 10. Engineering rules
 
@@ -396,6 +497,35 @@ Then in Basecamp: Package Manager → install from file → the `.lgx`. Ollama m
 
 **Moving to builder 0.4.0 (1.7).** After pulling the flake change, update the lock once: `nix flake update logos-module-builder`. Check the package carries the backend module: `tar -tzf result/*.lgx | grep _backend_plugin`. In Basecamp's log, look for `Module loaded: locobrain_backend` and no `DEPRECATED` line for LocoBrain. `nix run` can't test LocoBrain any more (it can't bundle AI Gateway, which LocoBrain depends on); test in Basecamp.
 
+**2.1 memory, checked before hand-off (2026-12-07):** `locobrain_core` tests (1,276 checks: splitting, search terms, FTS query escaping, notes, scoped search, cascade deletes keeping FTS in step, citations on turns and retries, folder import with skip rules, `.gitignore`, symlinks, limits, refresh diffs, cancel, interrupted imports) under g++ with address and undefined-behaviour sanitizers and `-Werror`, and clang; a backend smoke test through the real `LocobrainBackend` (notes, folder picker, background import and refresh on their own thread, refusals while importing, search, a turn whose prompt and saved answer carry the passages, close during an import) with sanitizers; the QML driven offscreen against a fake backend (project memory card, search, picker, import progress and cancel, note dialog, answer with source chips, passage view) plus the earlier chat scenarios.
+
+**Testing 2.1 in Basecamp:** build and install as before (`git add -A`, `nix build .#lgx-portable -L`, install the `.lgx`; it says 0.2.0). Open a project → **Import folder** → walk to a repo (e.g. Forumer) → *Import this folder*; watch the progress, then search the memory box and ask a chat something only the repo knows. The answer shows **From memory** chips; click one to see the passage. In the log: `import done (…): N added, …` and `turn started …, N memory passage(s)`; never file names or text.
+
+**2.2 meaning search, checked before hand-off (2026-12-07):** `locobrain_core` tests (1,355 checks; new: `/api/tags` and `/api/embed` parsing including malformed and truncated replies, the HTTP client against a fake server on a local socket with Content-Length, chunked, short, hanging and refused replies, cancellation within 100 ms, non-loopback addresses refused, `OLLAMA_HOST` handling, vector storage and progress, project-scoped vector search above the floor, other models and dimensions ignored, fusion order, a turn citing a passage that shares no words with the question, follow-up and retry query text) with sanitizers and `-Werror`, and clang; the backend smoke test against a fake Ollama (background indexing to `ready`, a turn whose question is embedded and cites by meaning, "hi" not embedded, model removed → `noModel` and keyword fallback, back again); the QML harness (Settings card in every state, memory card line).
+
+**2.2 after the first Basecamp test (2026-12-07):** indexing worked (977 passages in about a minute) but every question hit the 4 s limit (`question not embedded (timed out waiting for Ollama)`), so chats used keywords only; and "latest version" got the right file but a passage without the version in it. Fixed as above (turn in two steps; heading chains); re-checked with the core tests (1,360), the backend smoke test (searching phase, Stop and closing during it, retry) and the QML harness.
+
+**Testing 2.2 in Basecamp:** `ollama pull nomic-embed-text`, build and install (0.2.1). Settings → **Meaning search** goes *Preparing…* then *On*; the memory card says *Meaning search on*. Press **Refresh** on an imported folder once (re-splits it with heading chains, then re-embeds). Ask something in different words from the files ("how do posts reach other people?"): the answer first shows *Searching memory…*. In the log: `meaning search on: nomic-embed-text:latest, N passage(s)` and `turn started …, N memory passage(s) (keywords + meaning)`. Stop Ollama: the card says keyword search, chat still works.
+
+**2.3 facts, auto-refresh and map, checked before hand-off (2026-12-07):** `locobrain_core` tests (1,465 checks; new: migration 3, fact storage and dedup, picking facts for a question, the learning prompt, parsing model replies (tags, bullets, quotes, `[n]` markers, questions, length), vetting against the user's words and the sources, the chat-model choice, `/api/chat` against the fake server, `\u` escapes; unchanged files not read on refresh while a same-size change still is; the map by meaning and by folder, names, links, fact placement, no overlaps, same layout twice, the cap) with sanitizers and `-Werror`, and clang `-Wall -Wextra`; the backend smoke test against a fake Ollama (learning in review, auto and off; guards; accepted facts in the prompt and the citations; Remember, duplicates, edit, forget; quiet refresh on project open; a manual refresh taking over; the map and a file's passages); the QML harness (project page with facts in every mode, accept/reject, Remember this, the map in light and dark, topic, document and folder selection, Show on map, back).
+
+**2.4 encryption at rest, checked before hand-off (2026-12-07):** core: a new database created encrypted shows no readable text and refuses no key or a wrong key; a plain database is encrypted in place (data, keyword search and writes survive, owner-only file, no plaintext left, `.plain.old`/`.enc.tmp` gone, refuses to run twice); change passphrase (wrong current refused, old one stops working); quotes and non-ASCII bytes in a passphrase (1,504 checks, sanitizers, `-Werror`). Backend smoke test (ASan/UBSan): enable, change, lock, unlock, wrong passphrase, nothing works while locked, a folder import on its worker thread with the key, and a restart that stays locked. QML harness: lock screen, Security card (short and mismatched passphrases, change, Lock now clears the screen), light and dark.
+
+**2.6 backup to Logos Storage, checked before hand-off (2026-12-07):** core: snapshot of a live encrypted database opens with the same passphrase, has no -wal and 0600 permissions, a wrong passphrase, junk and a newer schema are reported (1,518 checks). Backend smoke test with a scripted fake Storage module: ciphertext only reaches Storage, history keeps 3 and removes older, one operation at a time (lock and passphrase change refused meanwhile), restore replaces newer data and keeps `.before-restore`, wrong passphrase changes nothing, stopped / not answering / failing upload, automatic backup (off by default, skips when nothing changed). QML harness: Backup card states, restore form, light and dark. Not yet seen against a real Storage node.
+
+**3.1 / 3.2 agents, checked before hand-off (2026-12-08):** core: SHA-256 against the FIPS reference vectors (including 1,000,000 × "a"), connections (Private refused, token stored only as a hash, expiry, revoke, Private switch shuts the door at once), the log (newest first, clipped on character boundaries, pruned), an agent's fact carries its author (1,583 checks). Backend smoke test (ASan/UBSan) with the REAL helper binary over the REAL socket: socket and folder owner-only, wrong or revoked token refused with a readable reason, initialize/ping/tools/list/tools/call, recall finds a note, read-only `remember` turned down and logged, read-write `remember` lands as a candidate under the agent's name and a duplicate is not added, revoke cuts an open session, switching to Private cuts it and the door closes when no project is Connectable, lock closes the door and unlock reopens it, the token never appears in the database file. QML harness: Agents card (Private, confirm, form, token panel, activity, revoke, light and dark). The 0.3.0 Basecamp build showed the lgx drops a compiled helper (library files only), so 0.3.1 writes a shell-script helper itself; the smoke test also runs that script (initialize, recall, wrong token, missing socket). **Not yet seen**: a real Claude Code connection.
+
+**Build notes (2.4):** `lib/locobrain_core/cmake/FindSQLCipher.cmake` finds SQLCipher; all code includes `locobrain_core/sqlite.h` (which pulls `<sqlcipher/sqlite3.h>` with `SQLITE_HAS_CODEC`). Ubuntu's `libsqlcipher-dev` has no FTS5, so CI builds SQLCipher v4.5.7 from source (cached) and points `CMAKE_PREFIX_PATH` at it. In Nix, `metadata.json` uses `sqlcipher` and `openssl` (nixpkgs builds SQLCipher with FTS5; check on first build). The passphrase is held in the backend's memory while unlocked and overwritten on lock/exit.
+
+**Testing 2.3 in Basecamp:** build and install (0.2.2). Have a chat model and `nomic-embed-text` in Ollama.
+1. *Auto-refresh:* open the project (log: nothing, or `auto-refresh done (…): N added, N updated …` if files changed). Edit a file in the imported folder, wait up to 5 minutes or reopen the project: a toast says what changed.
+2. *Learning, Ask me first:* ask something and state a fact in the question ("we picked SQLite for local storage, why?"). After the answer, the log shows `learned from answer … with <model>: N proposed, N kept, N to review`; the project page lists it under *to review*. Accept one, reject one.
+3. *Automatically:* switch the mode, say something new; it shows as remembered without review. *Off:* nothing is learned.
+4. *Remember this* under an answer; *+ Fact* on the project page. Ask a question the fact answers: the answer shows a ★ source.
+5. *Map:* **Map** on the Memory card (log: `memory map: meaning, N topic(s) …`). Click a topic, a document, a passage. Click the folder row on the project page (its files outlined); from a chat source, *Show on map*.
+
+**2.3 after the first Basecamp test (2026-12-07):** learning ran but kept nothing (`0 proposed`). qwen2.5:3b copied the user's question as its `USER:` line ("we picked SQLite for local storage, why?", dropped as a question) and wrote `SOURCES:` as a heading over `- **Label**: text` bullets (dropped as untagged). The parser now cuts a short question tail off a statement, lets a bare `USER:` / `SOURCES:` line tag the lines under it, and drops bold labels; the prompt asks for statements and shows the one-line format. That reply now gives three facts, all passing the checks. The map: a click on a document also reached the topic and the map behind it, so the selection was cleared at once (green links and side panel gone); one MouseArea now owns pan and click, and a click is matched in map coordinates (fact, then document, then the round topic blob). The QML harness now clicks with a real mouse.
+
 **CI (1.7, `.github/workflows/ci.yml`).** On every push to `main` and every pull request:
 1. **Tests** (Ubuntu, plain apt packages, `LOCOBRAIN_NO_NIX=1`): `tests/markdown.test.js`, `scripts/test-core.sh`, `scripts/test-backend.sh`.
 2. **Package** on macOS (Apple silicon, variant `darwin-arm64`) and Linux (x86_64, variant `linux-amd64`): `nix build .#lgx-portable` with Logos' binary cache read-only (`logos-co/setup-nix-cache-action`, no tokens), then checks the `.lgx` holds the backend module and its variant, and uploads `locobrain-<version>-<variant>.lgx` plus a `.sha256` as run artifacts.
@@ -437,6 +567,20 @@ To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1
 | 2026-12-06 | ~~Model client in QML (`GatewayClient.qml`, `logos.callModuleAsync`)~~ superseded in 1.7 | AI Gateway's source isn't published, so no typed C++ wrapper at the time; this is how AI Gateway's own view calls the core |
 | 2026-12-06 | Every LocoBrain request sends `minPrivacy: "local"` | The core never routes below the requested tier, so this enforces local-only |
 | 2026-12-06 | Embeddings (Phase 2) from Ollama directly | AI Gateway core 0.1.10 has no embedding method |
+| 2026-12-07 | Encryption at rest (2.4) uses a passphrase only, SQLCipher, whole database | The keychain adds platform code and a second failure mode; a passphrase works the same everywhere and is what a later multi-device sync can rely on. Cost: the user types it at each start, and there is no recovery |
+| 2026-12-07 | Backups (2.6) are this-device only (`advertise=false`) and are the encrypted file | Nothing readable leaves the database, and no peer is told the backup exists. Cost: a lost device means the backup is lost too until multi-device sync (2.7) exists |
+| 2026-12-08 | Delivery sync (2.7) postponed; MCP (3.1) and the access log (3.2) first | Sync needs RLN membership, serves few users and risks data loss in merging; MCP is what makes the memory useful outside the app |
+| 2026-12-08 | Helper is a shell script LocoBrain writes itself, not a compiled binary | The lgx bundler ships libraries only (seen in the 0.3.0 build); `nc -U` is on macOS and Linux |
+| 2026-12-08 | Multi-device by backup ID, no sync (0.3.3): a Backup switch "Let my other devices download my backups" (off by default; on = `advertise=true`), the newest ID is shown with Copy, and "Restore from an ID" fetches a backup by CID through Storage | Gives a second device the data without Delivery or a merge rule; the file is the encrypted database, so the ID alone reveals nothing; the other device must be online and have shared that backup |
+| 2026-12-08 | UI refresh (0.3.2, QML and assets only) | New logo as app icon and in-app mark; all icons drawn in code (`Glyph.qml`), no emoji or glyph fonts; Private is a red-outlined pill (`StatusPill.qml`), Connectable green; softer dark theme; hover, press, fade and dialog transitions | The backend was not touched |
+| 2026-12-08 | Agent door is an owner-only Unix socket plus a bridge helper; loopback HTTP is not built yet | Matches the "no open port" promise; HTTP stays a documented fallback for clients without stdio |
+| 2026-12-08 | The socket exists only while unlocked and some project is Connectable | A Private-only user never has a door at all |
+| 2026-12-08 | Agent writes are always candidates (no auto-accept) | The user stays the only one who decides what becomes memory; auto-accept can be added per connection later |
+| 2026-12-08 | The access log stores what was asked (clipped), inside the encrypted database | The user must be able to see what an agent looked for; it never goes to the app's own log |
+| 2026-12-07 | Self-learning (2.3) calls Ollama's `/api/chat` directly, in the background | AI Gateway runs one job at a time: learning through it would hold up the next answer. Still local-only (loopback) |
+| 2026-12-07 | Learned facts are kept only if the user's words or the cited passages back them | Small local models invent; a fact must be traceable |
+| 2026-12-07 | Memory map built from passage vectors (topics), not entity extraction; entities later (2.5) | Works today with no extra model calls; same picture each time |
+| 2026-12-07 | Imported folders refresh by themselves (5 min, project open), skipping files by size and time | Self-learning needs memory that keeps up; checking without reading is cheap |
 | 2026-12-06 | UI built from QtQuick primitives (Rectangle/TextInput/TextEdit) plus Popup/ScrollBar from QtQuick.Controls, not styled Controls | Basecamp 0.4.1 limits apps to a set list of Qt modules and the native macOS style rejects customised backgrounds; AI Gateway's view uses the same set |
 | 2026-12-06 | QML checked with `qmllint` and rendered offscreen against a fake backend (PySide6) before every hand-off | Catches binding/scope bugs before a Nix build |
 | 2026-12-06 | **UI design approved**: light theme, black pill buttons, green accent, details panel (see section 6) | Matches the reference style Bristin chose |
@@ -463,10 +607,13 @@ To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1
 | Question | Needed by | Status |
 |---|---|---|
 | AI Gateway method names, streaming, model list, cancel, errors | 1.0 | Answered (section 3) |
-| Does AI Gateway expose embeddings? | Phase 2 | No (core 0.1.10); use Ollama directly |
+| Does AI Gateway expose embeddings? | Phase 2 | No (core 0.1.10); use Ollama directly (2.2) |
 | Default chat model for typical laptops | 1.4 | Dev uses `qwen2.5:0.5b`; LocoBrain uses whatever local model the project or AI Gateway picks (decisions log). A recommendation for users goes in the 1.5 setup screen |
-| Encryption key: passphrase, OS keychain or Keycard? | Phase 2 | Open |
-| Memory capture: automatic with review vs explicit save | Phase 2 | Leaning automatic with review |
+| Backup retention: keep 3? | 2.6 | Chosen as enough to survive one bad backup; make it a setting if people ask |
+| Is `storage_module` a hard dependency? | 2.6 | Declared as a dependency so Basecamp installs it; check whether `optional_dependencies` exists on 0.4.1 so people who don't want backup needn't install it |
+| Encryption key: passphrase, OS keychain or Keycard? | 2.4 | Leaning OS keychain by default, passphrase optional; Keycard later |
+| Memory capture: automatic with review vs explicit save | 2.3 | Both: per project off / review / automatic, plus "Remember this" |
+| Which small model learns facts best (qwen2.5:3b vs smaller) | 2.3 | Open: try in Basecamp; the checks stop bad facts either way |
 | Can a Basecamp module run in the background and open a socket/port? | Phase 3 | Open |
 | How do Basecamp modules identify callers? | Phase 3 | Open |
 | logos-module-builder version to pin (Basecamp 0.4.1) | 1.1 | 0.3.2, same as Forumer 0.3.0 (builds for Basecamp 0.4) |
@@ -474,3 +621,5 @@ To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1
 | Is `ai_gateway_core` running when only LocoBrain is opened (not AI Gateway's app)? | 1.5 | Without a dependency, no (calls answer with Basecamp's own `{"error":"timeout","module":"ai_gateway_core"}`). With the declared dependency (0.1.1), yes: verified in Basecamp 0.4.1 |
 | `LogosUiPluginContext` (ui-host backend) is deprecated: move to `"backend": "module"` + `LogosModuleContext`, which gets a host-provided persistence path | Before 1.7 | Done in 1.7 (LocoBrain 0.1.3); to confirm in Basecamp |
 | Does Basecamp 0.4.1 start `optional_dependencies`? | After 1.7 | Open: would let LocoBrain install without AI Gateway |
+| Similarity floor for meaning search (0.45 for nomic-embed-text) | 2.2 | Set from experience with nomic; tune with real projects (too high: misses; too low: unrelated passages in the prompt) |
+| Will AI Gateway add embeddings? | Later | If it does, move embeddings to it so all model traffic goes one way; the loopback-only client stays as the fallback |

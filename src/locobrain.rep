@@ -14,7 +14,10 @@
 //
 // Grows milestone by milestone (docs/DEVELOPMENT.md, section 5):
 //   1.1 skeleton, 1.3 projects, 1.4 chats and messages, 1.5 settings,
-//   1.7 AI Gateway moved into the backend (gatewayJson, streamJson).
+//   1.7 AI Gateway moved into the backend (gatewayJson, streamJson),
+//   2.1 memory: sources, folder import, search, citations,
+//   2.2 meaning search, 2.3 remembered facts and the memory map,
+//   2.4 encryption at rest (passphrase).
 
 class Locobrain
 {
@@ -36,6 +39,13 @@ class Locobrain
     // is copied there once).
     PROP(QString dataPath="" READONLY)
 
+    // Encryption at rest (2.4). `encrypted`: the database file is encrypted
+    // with a passphrase. `locked`: it is, and no passphrase has been given in
+    // this run, so nothing else works yet (ready stays false). The view shows
+    // an unlock screen until unlock() succeeds.
+    PROP(bool encrypted=false READONLY)
+    PROP(bool locked=false READONLY)
+
     // First call the view makes once its replica is connected:
     //   {"ok": true, "version": "0.1.0", "ready": true, "status": "Ready",
     //    "schema": 1, "dataPath": "…/locobrain.sqlite3"}
@@ -45,7 +55,8 @@ class Locobrain
     // Every project, most recently active first. Updated after each change, so
     // the view just binds to it (a PROP reaches late-joining replicas too):
     //   [{"id", "name", "instructions", "defaultModel" (or null),
-    //     "privacyMode", "createdAt", "updatedAt" (ms), "chatCount"}, …]
+    //     "privacyMode", "createdAt", "updatedAt" (ms), "chatCount",
+    //     "sourceCount", "passageCount" (2.1)}, …]
     PROP(QString projectsJson="[]" READONLY)
 
     // LocoBrain's default chat model ("" = let AI Gateway choose). A
@@ -78,7 +89,10 @@ class Locobrain
     // A message, as these SLOTs return it:
     //   {"id", "role" ("user" | "assistant"), "content", "model" (or null),
     //    "status" ("complete" | "streaming" | "stopped" | "error"),
-    //    "error" (or null), "createdAt" (ms)}
+    //    "error" (or null), "createdAt" (ms),
+    //    "citations": [{"n", "sourceId", "rootId", "title", "kind", "path",
+    //                   "heading", "lineStart", "lineEnd", "label", "text"}]}
+    //   (2.1: the memory passages the answer was given; [] if none)
 
     // A new, untitled chat (its first message titles it):
     //   {"ok": true, "conversation": {"id", "projectId", "title", …}}
@@ -128,4 +142,188 @@ class Locobrain
     // Updated as text arrives; also saved to the database (every 1.5 s while
     // it streams, and when it ends), so listMessages() agrees with it.
     PROP(QString streamJson="" READONLY)
+
+    // ── Memory (2.1) ──────────────────────────────────────────────────────────
+    // A source, as these SLOTs return it:
+    //   {"id", "projectId", "kind" ("note" | "folder"), "title",
+    //    "path" (folder: its full path), "bytes", "status" ("ready" |
+    //    "importing" | "error"), "error" (or null), "files", "passages",
+    //    "createdAt", "updatedAt"}; getSource adds "body" for notes.
+
+    // A project's notes and imported folders, newest change first:
+    //   {"ok": true, "sources": [source, …]}
+    SLOT(QString listSources(QString projectId))
+    SLOT(QString getSource(QString id))
+    SLOT(QString addNote(QString projectId, QString title, QString body))
+    SLOT(QString updateNote(QString id, QString title, QString body))
+    // Deletes a note, or a folder with all it imported: {"ok": true}.
+    SLOT(QString deleteSource(QString id))
+
+    // Imports a folder (full path) in the background; a folder already in the
+    // project is refreshed instead. One import at a time; follow it in
+    // importJson. {"ok": true, "sourceId"} once started.
+    SLOT(QString importFolder(QString projectId, QString path))
+    // Re-reads an imported folder: changed files re-split, new ones added,
+    // deleted ones removed.
+    SLOT(QString refreshSource(QString id))
+
+    // The view opened a project: its folders are re-checked quietly (2.3;
+    // all folders are also re-checked every 5 minutes). Files whose size and
+    // time didn't change aren't read. {"ok": true}
+    SLOT(QString projectOpened(QString projectId))
+    SLOT(QString cancelImport())
+
+    // The import running, or the last one that ended:
+    //   {"projectId", "sourceId", "title",
+    //    "state": "scanning" | "reading" | "done" | "cancelled" | "error",
+    //    "filesTotal", "filesDone", "added", "updated", "unchanged", "removed",
+    //    "skipped", "passages", "error", "auto" (true for a quiet refresh)}
+    PROP(QString importJson="" READONLY)
+
+    // LocoBrain's folder picker (Basecamp apps can't open the system file
+    // dialog): the folders inside `path` ("" = the home folder), hidden
+    // ones left out:
+    //   {"ok": true, "path", "parent" ("" at the top), "home",
+    //    "folders": [{"name", "path"}], "truncated"}
+    SLOT(QString browseFolder(QString path))
+
+    // Searches a project's memory like a chat turn does (keywords, 2.1):
+    //   {"ok": true, "results": [{"label", "title", "kind", "path", "heading",
+    //    "lineStart", "lineEnd", "text", "sourceId", "rootId"}]}
+    SLOT(QString searchMemory(QString projectId, QString query))
+
+    // ── Meaning search (2.2) ──────────────────────────────────────────────────
+    // Passages also get embeddings from an embedding model in Ollama on this
+    // computer (nomic-embed-text preferred), made in the background; each
+    // question is then searched by meaning as well as by keywords. Without an
+    // embedding model, search is keywords only.
+    //   {"state": "checking" | "offline" | "noModel" | "indexing" | "ready" |
+    //             "error",
+    //    "model" (e.g. "nomic-embed-text:latest", "" if none),
+    //    "done", "total" (passages embedded / all), "address" (where
+    //    LocoBrain looks for Ollama), "error"}
+    PROP(QString embedJson="" READONLY)
+
+    // Looks for Ollama and an embedding model now (after `ollama pull`).
+    SLOT(QString checkEmbeddings())
+
+    // ── Remembered facts (2.3) ────────────────────────────────────────────────
+    // After each complete answer, a local model in Ollama proposes up to 3
+    // facts from the exchange; checks keep only what the user said or what a
+    // cited passage backs. A fact: {"id", "text", "status" ("candidate" |
+    // "active"), "origin" ("user" | "answer" | "manual"), "conversationId"
+    // (or null), "messageId" (or null), "createdAt", "updatedAt"}.
+    // projectsJson carries each project's "learning" ("off" | "review" |
+    // "auto"), "factCount" and "candidateCount".
+
+    // Candidates first, then active facts, newest first: {"ok", "facts": […]}
+    SLOT(QString listFacts(QString projectId))
+    // Remember this: an active fact written or edited by the user.
+    SLOT(QString addFact(QString projectId, QString text))
+    SLOT(QString updateFact(QString id, QString text))
+    // "active" (accept) or "rejected" (never proposed again).
+    SLOT(QString setFactStatus(QString id, QString status))
+    SLOT(QString deleteFact(QString id))
+    SLOT(QString setProjectLearning(QString projectId, QString mode))
+
+    // The last learning step: {"projectId", "conversationId", "messageId",
+    //  "state": "learning" | "done" | "error", "added" (new candidates),
+    //  "remembered" (made active at once), "error", "seq"}
+    PROP(QString learnJson="" READONLY)
+
+    // ── Memory map (2.3) ──────────────────────────────────────────────────────
+    // A project's notes and files grouped into topics (by meaning with
+    // meaning search on, else by folder), with links and a layout:
+    //   {"ok", "mode": "meaning" | "folders" | "empty", "width", "height",
+    //    "topics": [{"label", "terms", "x", "y", "r", "docs", "passages"}],
+    //    "docs": [{"id", "kind", "label", "path", "rootTitle", "rootId", "topic",
+    //              "passages", "x", "y", "r"}],
+    //    "links": [{"a", "b", "weight", "topics"}],   doc or topic indexes
+    //    "facts": [{"id", "text", "topic", "x", "y"}], "hiddenDocs"}
+    SLOT(QString memoryMap(QString projectId))
+
+    // A note's or file's passages, in order (first 40):
+    //   {"ok", "source": {…}, "passages": [{"label", "heading", "lineStart",
+    //    "lineEnd", "text", "kind", "title", "path", "sourceId"}]}
+    SLOT(QString sourcePassages(QString sourceId))
+
+    // ── Encryption at rest (2.4) ──────────────────────────────────────────────
+    // The whole database (chats, notes, passages, meaning vectors, facts) is
+    // encrypted with a key made from a passphrase (SQLCipher: AES-256, the
+    // passphrase stretched by PBKDF2). There is no reset: a forgotten
+    // passphrase can't be recovered. Passphrases are at least 8 characters.
+    // The passphrase crosses to the backend once per call and is kept only in
+    // memory while unlocked.
+    //
+    // All return {"ok": true} or {"ok": false, "error": "…"}.
+
+    // Opens a locked database. A wrong passphrase: error "That passphrase
+    // doesn't work."
+    SLOT(QString unlock(QString passphrase))
+    // Encrypts a plain database. Refused while an answer or import runs. The
+    // plain file is replaced only after the encrypted copy is checked, then
+    // overwritten and deleted.
+    SLOT(QString enableEncryption(QString passphrase))
+    SLOT(QString changePassphrase(QString current, QString next))
+    // Forgets the passphrase and closes the database: the unlock screen
+    // returns. Refused while an answer is running.
+    SLOT(QString lockNow())
+
+    // ── Backup to Logos Storage (2.6) ─────────────────────────────────────────
+    // Needs encryption on (2.4): the file stored is the encrypted database, so
+    // Storage only ever holds ciphertext. Nothing is announced or served to
+    // peers (advertise=false): a backup is restorable on this device's Storage
+    // node only. LocoBrain uses Storage only if its node is already running; it
+    // never starts or configures one.
+    //   {"state": "checking" | "unavailable" | "stopped" | "ready",
+    //    "busy", "phase" ("" | "snapshot" | "uploading" | "publishing" |
+    //    "downloading" | "restoring"), "bytes", "total", "error",
+    //    "last": {"cid", "at", "bytes"} | null, "count", "auto" (bool),
+    //    "encrypted" (bool),
+    //    "result": {"kind": "backup" | "restore", "ok", "message", "auto", "seq"} | null}
+    // unavailable: Storage's module doesn't answer; stopped: it answers but no
+    // node is running.
+    PROP(QString backupJson="" READONLY)
+
+    // Asks Storage whether its node is running: {"ok": true}.
+    SLOT(QString checkBackup())
+    // Copies the database, uploads it, keeps the newest 3. {"ok": true} once
+    // started; the outcome is backupJson.result.
+    SLOT(QString backupNow())
+    // "share" (bool): the backups' IDs can be fetched by another device
+    // (uploaded with advertise=true); off by default. The file is the encrypted
+    // database, unreadable without the passphrase.
+    // Replaces this database with the newest backup. `passphrase` is the one
+    // the backup was made under. The database being replaced is kept as
+    // locobrain.sqlite3.before-restore.
+    SLOT(QString restoreBackup(QString passphrase))
+    // The same, from a backup ID (CID) copied from another device's Backup card.
+    // Fetched through Storage from the network, so the other device must have had
+    // "Let other devices download my backups" on when it made that backup, and be
+    // online.
+    SLOT(QString restoreBackupFrom(QString cid, QString passphrase))
+    // New backups can (true) or can't (false) be fetched by other devices.
+    SLOT(QString setBackupShare(bool on))
+    // A nightly backup when something changed (needs a ready node).
+    SLOT(QString setBackupAuto(bool on))
+
+    // ── Agents (3.1) and the access log (3.2) ────────────────────────────────
+    // {"state": "off" | "listening", "socket", "helper", "helperFound" (bool),
+    //  "seq"}: "listening" while the database is unlocked and some project is
+    // Connectable. seq grows each time an agent did something (refresh the log).
+    PROP(QString agentJson="" READONLY)
+
+    // mode: "private" | "connectable". {"ok": true, "project": {...}}.
+    SLOT(QString setProjectPrivacy(QString projectId, QString mode))
+    // access: "read" | "read_write"; days: how long it lasts (0 = never expires).
+    // {"ok": true, "token", "connection": {...}, "commands": {"claude", "config", "helper", "socket"}}.
+    // The token is shown once and never stored.
+    SLOT(QString createConnection(QString projectId, QString label, QString access, int days))
+    // {"ok": true, "connections": [{"id", "label", "access", "expiresAt", "createdAt", "lastUsedAt", "revokedAt", "active"}]}
+    SLOT(QString listConnections(QString projectId))
+    SLOT(QString revokeConnection(QString connectionId))
+    SLOT(QString removeConnection(QString connectionId))
+    // {"ok": true, "entries": [{"id", "connectionId", "label", "action", "detail", "outcome", "at"}]} newest first
+    SLOT(QString listAccess(QString projectId))
+    SLOT(QString clearAccessLog(QString projectId))
 }

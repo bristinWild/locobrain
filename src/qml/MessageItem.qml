@@ -20,12 +20,20 @@ Item {
     required property string error
     required property string model
     required property double createdAt
+    required property string citations      // JSON: the memory passages it was given (2.1)
+    required property string phase          // "searching": matching the question against memory (2.2)
     property bool canRetry: false           // the chat's last answer, nothing else running
     property string errorText: error        // `error` in words that say what to do
     signal copyRequested(string text)
     signal linkRequested(string url)
     signal retryRequested()
     signal setupRequested()
+    signal citationRequested(var passage)
+    signal rememberRequested(string text)
+    readonly property var sources: {
+        if (mine || !citations) return []
+        try { var v = JSON.parse(citations); return Array.isArray(v) ? v : [] } catch (e) { return [] }
+    }
 
     readonly property bool mine: role === "user"
     readonly property bool streaming: status === "streaming"
@@ -120,7 +128,7 @@ Item {
                     Text {
                         id: thinking
                         visible: msg.streaming && msg.content.length === 0
-                        text: "Thinking…"
+                        text: msg.phase === "searching" ? "Searching memory…" : "Thinking…"
                         color: msg.theme.textSecondary; font.family: msg.theme.font; font.pixelSize: 14
                         SequentialAnimation on opacity {
                             running: thinking.visible; loops: Animation.Infinite
@@ -148,11 +156,53 @@ Item {
                     }
                 }
             }
+            // The memory passages the answer was given (2.1).
+            Flow {
+                Layout.preferredWidth: msg.maxBubble
+                visible: msg.sources.length > 0
+                spacing: 6
+                Text {
+                    height: 26
+                    verticalAlignment: Text.AlignVCenter
+                    text: "From memory"
+                    color: msg.theme.textSecondary; font.family: msg.theme.font; font.pixelSize: 12
+                }
+                Repeater {
+                    model: msg.sources
+                    delegate: Rectangle {
+                        id: chip
+                        required property var modelData
+                        height: 26
+                        width: Math.min(chipText.implicitWidth + 22, msg.maxBubble)
+                        radius: 13
+                        color: chipMouse.containsMouse ? msg.theme.hover : msg.theme.surface
+                        border.color: msg.theme.borderControl
+                        Accessible.role: Accessible.Button
+                        Accessible.name: chip.modelData.kind === "fact" ? "Remembered: " + chip.modelData.text : "Source " + chip.modelData.n + ": " + chip.modelData.label
+                        Accessible.onPressAction: msg.citationRequested(chip.modelData)
+                        Glyph { visible: chip.modelData.kind === "fact"; name: "star"; size: 11; color: msg.theme.accent; x: 11; anchors.verticalCenter: parent.verticalCenter }
+                        Text {
+                            id: chipText
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: chip.modelData.kind === "fact" ? 27 : 11
+                            width: parent.width - x - 11
+                            elide: Text.ElideMiddle
+                            textFormat: Text.PlainText
+                            text: chip.modelData.kind === "fact" ? chip.modelData.text
+                                                                 : "[" + chip.modelData.n + "] " + chip.modelData.label
+                            color: msg.theme.textSoft; font.family: msg.theme.font; font.pixelSize: 12
+                        }
+                        MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: msg.citationRequested(chip.modelData) }
+                    }
+                }
+            }
             RowLayout {
                 visible: !msg.streaming
                 spacing: 4
                 PillButton { theme: msg.theme; tiny: true; text: "Copy"; visible: msg.content.length > 0; onClicked: msg.copyRequested(msg.content) }
                 PillButton { theme: msg.theme; tiny: true; text: "Retry"; visible: msg.canRetry; onClicked: msg.retryRequested() }
+                PillButton { theme: msg.theme; tiny: true; text: "Remember"; visible: msg.status === "complete" && msg.content.length > 0; onClicked: msg.rememberRequested(msg.content) }
                 PillButton { theme: msg.theme; tiny: true; text: "Open setup"; visible: msg.status === "error" && msg.errorText.indexOf("setup") >= 0; onClicked: msg.setupRequested() }
                 Text {
                     Layout.leftMargin: 6

@@ -18,6 +18,12 @@ class DbError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// The file is encrypted and the key is missing or wrong. Never says which.
+class DbLocked : public DbError {
+ public:
+  using DbError::DbError;
+};
+
 class Stmt;
 
 // A thin RAII wrapper over one SQLite connection.
@@ -25,7 +31,10 @@ class Db {
  public:
   // Opens (or creates) the database at `path`; ":memory:" for tests.
   // Turns on foreign keys and WAL, and makes a new file owner-only (0600).
-  explicit Db(const std::string& path);
+  // A non-empty `key` is the passphrase: a new file is created encrypted, an
+  // existing one must be encrypted with that passphrase. An encrypted file
+  // opened with no key or a wrong key throws DbLocked.
+  explicit Db(const std::string& path, const std::string& key = {});
   ~Db();
   Db(const Db&) = delete;
   Db& operator=(const Db&) = delete;
@@ -37,6 +46,7 @@ class Db {
 
   // Rows changed by the last INSERT / UPDATE / DELETE.
   int changes() const;
+  int64_t last_insert_rowid() const;
 
   sqlite3* handle() const { return db_; }
 
@@ -57,6 +67,7 @@ class Stmt {
   Stmt& bind(int index, int64_t value);
   Stmt& bind_optional(int index, const std::optional<std::string>& text);  // nullopt -> NULL
   Stmt& bind_null(int index);
+  Stmt& bind_blob(int index, const void* data, size_t bytes);
 
   // true while a row is available; false when done.
   bool step();
@@ -66,6 +77,11 @@ class Stmt {
   std::string text(int column) const;                  // NULL -> ""
   std::optional<std::string> optional_text(int column) const;
   int64_t integer(int column) const;
+  double real(int column) const;
+  bool is_null(int column) const;
+  // A BLOB column: its bytes (valid until the next step) and size.
+  const void* blob(int column) const;
+  size_t blob_size(int column) const;
 
  private:
   sqlite3* db_ = nullptr;

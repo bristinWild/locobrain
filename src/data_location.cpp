@@ -5,7 +5,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 
-#include <sqlite3.h>
+#include "locobrain_core/sqlite.h"
 
 namespace data_location {
 
