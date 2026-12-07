@@ -91,6 +91,8 @@ public:
   QString clearAccessLog(QString projectId) override;
   QString backupNow() override;
   QString restoreBackup(QString passphrase) override;
+  QString restoreBackupFrom(QString cid, QString passphrase) override;
+  QString setBackupShare(bool on) override;
   QString setBackupAuto(bool on) override;
   QString checkEmbeddings() override;
   QString projectOpened(QString projectId) override;
@@ -143,6 +145,7 @@ private:
   void backupTick(bool);
   QString runBackup(bool automatic);
   void finishRestore(const QString& file, const std::string& passphrase);
+  QString startRestore(const QString& cid, const QString& passphrase);
   void backupResult(const QString& kind, bool ok, const QString& message, bool automatic);
   void wipeKey();
   // Opens it again (with dbKey_) and restarts the workers.
@@ -237,6 +240,7 @@ private:
   QString backupPhase_;           // "snapshot" | "restoring" while the backend itself works
   quint64 backupSeq_ = 0;
   bool backupAuto_ = false;
+  bool backupShare_ = false;
   QStringList autoQueue_;         // folder source ids waiting for a quiet refresh
   QHash<QString, qint64> openedAt_;
   // The embedder

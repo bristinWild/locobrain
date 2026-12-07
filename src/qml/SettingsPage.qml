@@ -254,6 +254,7 @@ Rectangle {
                     BackupCard {
                         Layout.fillWidth: true
                         store: page.store; theme: page.theme
+                        onCopyRequested: function (text) { page.copyRequested(text) }
                     }
 
                     // Your data
@@ -280,7 +281,7 @@ Rectangle {
                                     Accessible.name: "Data location"
                                 }
                             }
-                            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Sync between your devices arrives in a later version."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "To use LocoBrain on another device, share your backups above and restore one there by its ID. Live sync arrives in a later version."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
                         }
                     }
 

@@ -69,7 +69,10 @@ public:
   QJsonObject status() const;
   QJsonArray history() const { return history_; }
 
-  void upload(const QString& file, qint64 bytes, UploadDone done);
+  // advertise=false (default): nothing is announced; the backup is restorable on this device's node.
+  // advertise=true: the (encrypted) file can be fetched by its ID from the Storage network,
+  // which is how a second device restores it.
+  void upload(const QString& file, qint64 bytes, UploadDone done, bool advertise = false);
   void download(const QString& cid, const QString& file, DownloadDone done);
   // Aborts a running step (closing).
   void cancel();

@@ -290,10 +290,20 @@ class Locobrain
     // Copies the database, uploads it, keeps the newest 3. {"ok": true} once
     // started; the outcome is backupJson.result.
     SLOT(QString backupNow())
+    // "share" (bool): the backups' IDs can be fetched by another device
+    // (uploaded with advertise=true); off by default. The file is the encrypted
+    // database, unreadable without the passphrase.
     // Replaces this database with the newest backup. `passphrase` is the one
     // the backup was made under. The database being replaced is kept as
     // locobrain.sqlite3.before-restore.
     SLOT(QString restoreBackup(QString passphrase))
+    // The same, from a backup ID (CID) copied from another device's Backup card.
+    // Fetched through Storage from the network, so the other device must have had
+    // "Let other devices download my backups" on when it made that backup, and be
+    // online.
+    SLOT(QString restoreBackupFrom(QString cid, QString passphrase))
+    // New backups can (true) or can't (false) be fetched by other devices.
+    SLOT(QString setBackupShare(bool on))
     // A nightly backup when something changed (needs a ready node).
     SLOT(QString setBackupAuto(bool on))
 

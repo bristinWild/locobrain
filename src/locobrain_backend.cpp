@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QRegularExpression>
 
 #include "backup.h"
 #include "data_location.h"
@@ -255,6 +256,7 @@ void LocobrainBackend::openStore(const QString& dir) {
     const QString theme = q(store_->get_setting(kThemeKey).value_or("light"));
     setTheme(validTheme(theme) ? theme : QStringLiteral("light"));
     backupAuto_ = store_->get_setting("backup_auto").value_or("0") == "1";
+    backupShare_ = store_->get_setting("backup_share").value_or("0") == "1";
     setReady(true);
     setStatus(QStringLiteral("Ready"));
     publishBackup();
@@ -466,6 +468,7 @@ void LocobrainBackend::publishBackup() {
     o.insert(QStringLiteral("phase"), backupPhase_);
   }
   o.insert(QStringLiteral("auto"), backupAuto_);
+  o.insert(QStringLiteral("share"), backupShare_);
   o.insert(QStringLiteral("encrypted"), encrypted());
   o.insert(QStringLiteral("result"), backupResult_.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(backupResult_));
   setBackupJson(toJson(o));
@@ -534,11 +537,34 @@ QString LocobrainBackend::runBackup(bool automatic) {
   backup_->upload(file, size, [this, file, automatic](bool okay, const QString&, const QString& error) {
     QFile::remove(file);
     backupResult(QStringLiteral("backup"), okay, okay ? QStringLiteral("Backed up to Logos Storage.") : error, automatic);
-  });
+  }, backupShare_);
   return ok();
 }
 
 QString LocobrainBackend::restoreBackup(QString passphrase) {
+  if (!backup_) return fail(QStringLiteral("Backup isn't available here."));
+  const QJsonArray hist = backup_->history();
+  if (hist.isEmpty()) return fail(QStringLiteral("There is no backup to restore yet. To restore one from another device, use its backup ID."));
+  return startRestore(hist.at(0).toObject().value(QStringLiteral("cid")).toString(), passphrase);
+}
+
+QString LocobrainBackend::restoreBackupFrom(QString cid, QString passphrase) {
+  cid = cid.trimmed();
+  static const QRegularExpression shape(QStringLiteral("^[A-Za-z0-9]{20,120}$"));
+  if (!shape.match(cid).hasMatch()) return fail(QStringLiteral("That doesn't look like a backup ID. Copy it from the Backup card on the other device."));
+  return startRestore(cid, passphrase);
+}
+
+QString LocobrainBackend::setBackupShare(bool on) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    store_->set_setting("backup_share", on ? "1" : "0");
+    backupShare_ = on;
+    publishBackup();
+    return ok();
+  });
+}
+
+QString LocobrainBackend::startRestore(const QString& cid, const QString& passphrase) {
   if (!backup_) return fail(QStringLiteral("Backup isn't available here."));
   if (!store_) return fail(QStringLiteral("Storage isn't ready yet"));
   if (passphrase.isEmpty()) return fail(QStringLiteral("Type the passphrase the backup was made with."));
@@ -547,9 +573,6 @@ QString LocobrainBackend::restoreBackup(QString passphrase) {
   if (backup_->busy() || !backupPhase_.isEmpty()) return fail(QStringLiteral("A backup step is already running."));
   if (backup_->status().value(QStringLiteral("state")).toString() != QLatin1String("ready"))
     return fail(QStringLiteral("Logos Storage isn't running. Start it, then check again."));
-  const QJsonArray hist = backup_->history();
-  if (hist.isEmpty()) return fail(QStringLiteral("There is no backup to restore yet."));
-  const QString cid = hist.at(0).toObject().value(QStringLiteral("cid")).toString();
 
   const QString tmp = QDir(dir_).filePath(QStringLiteral("backup-tmp"));
   QDir().mkpath(tmp);

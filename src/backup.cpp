@@ -87,7 +87,7 @@ void Backup::startWatchdog(int ms) {
   watchdog_.start(ms);
 }
 
-void Backup::upload(const QString& file, qint64 bytes, UploadDone done) {
+void Backup::upload(const QString& file, qint64 bytes, UploadDone done, bool advertise) {
   if (busy()) { done(false, QString(), QStringLiteral("Another backup step is running.")); return; }
   if (state_ != QLatin1String("ready")) {
     done(false, QString(), QStringLiteral("Logos Storage isn't running."));
@@ -100,7 +100,7 @@ void Backup::upload(const QString& file, qint64 bytes, UploadDone done) {
   emit statusChanged(status());
   const quint64 op = op_;
   startWatchdog(uploadTimeoutMs);
-  transport_->call(QStringLiteral("uploadUrl"), {file, 65536, false},
+  transport_->call(QStringLiteral("uploadUrl"), {file, 65536, advertise},
                    [this, op](bool ok, const QString& value, const QString& error) {
                      if (op != op_) return;
                      if (!ok) { finishUpload(false, QString(), friendly(error, QStringLiteral("Storage couldn't start the upload."))); return; }

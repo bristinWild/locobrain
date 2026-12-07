@@ -226,7 +226,11 @@ QtObject {
     function restoreBackup(pass, done) {
         call(backend.restoreBackup(pass), function () { done(true, "") }, function (err) { done(false, err) })
     }
+    function restoreBackupFrom(cid, pass, done) {
+        call(backend.restoreBackupFrom(cid, pass), function () { done(true, "") }, function (err) { done(false, err) })
+    }
     function setBackupAuto(on) { quiet(backend.setBackupAuto(on)) }
+    function setBackupShare(on) { quiet(backend.setBackupShare(on)) }
 
     // ── Agents (3.1) and the access log (3.2) ───────────────────────────────
     // The door's state: {state: off | listening, socket, helper, helperFound, seq}
