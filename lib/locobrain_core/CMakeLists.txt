@@ -22,6 +22,7 @@ add_library(locobrain_core STATIC
     src/ollama.cpp
     src/facts.cpp
     src/map.cpp
+    src/access.cpp
 )
 target_include_directories(locobrain_core PUBLIC include)
 target_compile_features(locobrain_core PUBLIC cxx_std_20)
@@ -43,6 +44,7 @@ if(LOCOBRAIN_CORE_TESTS)
         tests/test_facts.cpp
         tests/test_map.cpp
         tests/test_crypt.cpp
+        tests/test_access.cpp
     )
     target_link_libraries(locobrain_core_tests PRIVATE locobrain_core)
     add_test(NAME locobrain_core_tests COMMAND locobrain_core_tests)

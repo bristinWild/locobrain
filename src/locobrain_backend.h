@@ -25,6 +25,7 @@ class Gateway;
 class GatewayTransport;
 class StorageTransport;
 class Backup;
+class McpServer;
 
 /*
  * LocobrainBackend: LocoBrain's C++ side in Basecamp.
@@ -81,6 +82,13 @@ public:
   QString changePassphrase(QString current, QString next) override;
   QString lockNow() override;
   QString checkBackup() override;
+  QString setProjectPrivacy(QString projectId, QString mode) override;
+  QString createConnection(QString projectId, QString label, QString access, int days) override;
+  QString listConnections(QString projectId) override;
+  QString revokeConnection(QString connectionId) override;
+  QString removeConnection(QString connectionId) override;
+  QString listAccess(QString projectId) override;
+  QString clearAccessLog(QString projectId) override;
   QString backupNow() override;
   QString restoreBackup(QString passphrase) override;
   QString setBackupAuto(bool on) override;
@@ -127,6 +135,10 @@ private:
   // 2.4: closes the database and stops everything that holds a connection.
   void closeStore();
   void startBackup(StorageTransport* transport);
+  // 3.1: listens for agents while unlocked and some project is Connectable; closes the door otherwise.
+  void syncMcp();
+  void stopMcp();
+  void publishAgents();
   void publishBackup();
   void backupTick(bool);
   QString runBackup(bool automatic);
@@ -218,6 +230,8 @@ private:
   // Backup to Logos Storage (2.6)
   std::unique_ptr<StorageTransport> storageTransport_;
   std::unique_ptr<Backup> backup_;
+  std::unique_ptr<McpServer> mcp_;
+  qint64 agentSeq_ = 0;
   QTimer backupTimer_;
   QJsonObject backupResult_;
   QString backupPhase_;           // "snapshot" | "restoring" while the backend itself works

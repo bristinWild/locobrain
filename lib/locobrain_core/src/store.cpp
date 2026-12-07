@@ -145,6 +145,12 @@ void Store::set_project_learning(const std::string& id, const std::string& mode)
   db_.prepare("UPDATE projects SET learning = ?2 WHERE id = ?1").bind(1, id).bind(2, mode).run();
 }
 
+void Store::set_project_privacy(const std::string& id, const std::string& mode) {
+  if (mode != "private" && mode != "connectable") throw StoreError("Unknown privacy mode");
+  require_project(id);
+  db_.prepare("UPDATE projects SET privacy_mode = ?2 WHERE id = ?1").bind(1, id).bind(2, mode).run();
+}
+
 void Store::delete_project(const std::string& id) {
   db_.prepare("DELETE FROM projects WHERE id = ?1").bind(1, id).run();
   if (db_.changes() == 0) throw StoreError("project not found");

@@ -38,11 +38,12 @@ Fact read_fact(const Stmt& st) {
   f.message_id = st.optional_text(6);
   f.created_at = st.integer(7);
   f.updated_at = st.integer(8);
+  f.author = st.optional_text(9);
   return f;
 }
 
 constexpr const char* kFactColumns =
-    "id, project_id, text, status, origin, conversation_id, message_id, created_at, updated_at";
+    "id, project_id, text, status, origin, conversation_id, message_id, created_at, updated_at, author";
 
 std::string clean_fact(const std::string& raw) {
   std::string t = collapse_whitespace(raw);
@@ -73,7 +74,8 @@ std::string lowered(std::string_view s) {
 std::optional<Fact> add_fact(Store& store, const std::string& project_id, const std::string& text,
                              const std::string& status, const std::string& origin,
                              const std::optional<std::string>& conversation_id,
-                             const std::optional<std::string>& message_id) {
+                             const std::optional<std::string>& message_id,
+                             const std::optional<std::string>& author) {
   const std::string t = clean_fact(text);
   if (!valid_status(status)) throw StoreError("unknown status");
   if (origin != "user" && origin != "answer" && origin != "manual") throw StoreError("unknown origin");
@@ -88,8 +90,8 @@ std::optional<Fact> add_fact(Store& store, const std::string& project_id, const 
   const std::string id = new_id();
   const int64_t now = store.now();
   store.db()
-      .prepare("INSERT INTO facts(id, project_id, text, status, origin, conversation_id, message_id, created_at, updated_at) "
-               "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)")
+      .prepare("INSERT INTO facts(id, project_id, text, status, origin, conversation_id, message_id, created_at, updated_at, author) "
+               "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)")
       .bind(1, id)
       .bind(2, project_id)
       .bind(3, t)
@@ -98,6 +100,7 @@ std::optional<Fact> add_fact(Store& store, const std::string& project_id, const 
       .bind_optional(6, conversation_id)
       .bind_optional(7, message_id)
       .bind(8, now)
+      .bind_optional(9, author)
       .run();
   return get_fact(store, id);
 }

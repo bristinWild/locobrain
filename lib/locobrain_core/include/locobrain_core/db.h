@@ -46,6 +46,7 @@ class Db {
 
   // Rows changed by the last INSERT / UPDATE / DELETE.
   int changes() const;
+  int64_t last_insert_rowid() const;
 
   sqlite3* handle() const { return db_; }
 

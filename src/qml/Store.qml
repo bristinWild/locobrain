@@ -202,7 +202,7 @@ QtObject {
     }
     // Forget what was on screen so nothing stays visible after locking.
     function projectsReset() {
-        conversations = []; conversation = null; sources = []; facts = []
+        conversations = []; conversation = null; sources = []; facts = []; connections = []; accessLog = []
         messages.clear()
         selectedProjectId = ""
         page = "home"
@@ -228,15 +228,59 @@ QtObject {
     }
     function setBackupAuto(on) { quiet(backend.setBackupAuto(on)) }
 
+    // ── Agents (3.1) and the access log (3.2) ───────────────────────────────
+    // The door's state: {state: off | listening, socket, helper, helperFound, seq}
+    readonly property var agents: parse(backend ? backend.agentJson : "") || ({ state: "off" })
+    readonly property bool connectable: currentProject ? currentProject.privacyMode === "connectable" : false
+    property var connections: []       // [{id, label, access, expiresAt, createdAt, lastUsedAt, revokedAt, active}]
+    property var accessLog: []         // [{id, label, action, detail, outcome, at}] newest first
+    property double lastAgentSeq: 0
+    // An agent did something: reload what the page shows.
+    onAgentsChanged: {
+        var seq = agents.seq || 0
+        if (seq === lastAgentSeq) return
+        lastAgentSeq = seq
+        if (page === "project") { refreshAccess(); refreshConnections(); refreshFacts() }
+    }
+    function refreshConnections() {
+        var pid = selectedProjectId
+        if (!ready || !pid || !backend) { connections = []; return }
+        quiet(backend.listConnections(pid), function (v) { if (store.selectedProjectId === pid) store.connections = v.connections || [] })
+    }
+    function refreshAccess() {
+        var pid = selectedProjectId
+        if (!ready || !pid || !backend) { accessLog = []; return }
+        quiet(backend.listAccess(pid), function (v) { if (store.selectedProjectId === pid) store.accessLog = v.entries || [] })
+    }
+    function setPrivacy(mode, done) {
+        call(backend.setProjectPrivacy(selectedProjectId, mode), function () {
+            store.refreshConnections(); store.refreshAccess()
+            store.notice(mode === "connectable" ? "Agents can now be connected to this project" : "This project is Private again: agents are blocked", false)
+            if (done) done(true, "")
+        }, function (err) { if (done) done(false, err); else store.notice(err, true) })
+    }
+    // done(ok, errorOrResult): the result has token and commands (shown once).
+    function createConnection(label, access, days, done) {
+        call(backend.createConnection(selectedProjectId, label, access, days), function (v) {
+            store.refreshConnections()
+            done(true, v)
+        }, function (err) { done(false, err) })
+    }
+    function revokeConnection(id) { call(backend.revokeConnection(id), function () { store.refreshConnections(); store.notice("Connection revoked", false) }) }
+    function removeConnection(id) { call(backend.removeConnection(id), function () { store.refreshConnections() }) }
+    function clearAccessLog() { call(backend.clearAccessLog(selectedProjectId), function () { store.refreshAccess(); store.notice("Activity cleared", false) }) }
+
     // ── Projects ─────────────────────────────────────────────────────────────
     function openProject(id) {
         leaveChat()
-        if (selectedProjectId !== id) { conversations = []; sources = []; facts = [] }
+        if (selectedProjectId !== id) { conversations = []; sources = []; facts = []; connections = []; accessLog = [] }
         selectedProjectId = id
         page = "project"
         refreshConversations()
         refreshSources()
         refreshFacts()
+        refreshConnections()
+        refreshAccess()
         // Its folders are re-checked quietly (2.3: automatic refresh).
         if (ready) quiet(backend.projectOpened(id))
     }

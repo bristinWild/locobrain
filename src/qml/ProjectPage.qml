@@ -24,6 +24,8 @@ Rectangle {
     // Remembered facts (2.3)
     signal factAddRequested()
     signal factEditRequested(var fact)
+    // Agents (3.1)
+    signal copyRequested(string text, string message)
 
     color: theme.surface
 
@@ -66,8 +68,8 @@ Rectangle {
                 implicitHeight: 36; implicitWidth: privRow.implicitWidth + 28; radius: 18
                 color: "transparent"; border.color: page.theme.borderControl
                 Row { id: privRow; anchors.centerIn: parent; spacing: 6
-                    Text { text: "🔒"; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "Private"; color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
+                    Text { text: page.store.connectable ? "🔌" : "🔒"; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: page.store.connectable ? "Connectable" : "Private"; color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
             }
             PillButton { theme: page.theme; small: true; text: "Rename"; onClicked: page.renameRequested() }
             PillButton { theme: page.theme; kind: "primary"; icon: "plus"; text: "New chat"; enabled: page.store.ready; onClicked: page.store.newChat() }
@@ -128,6 +130,15 @@ Rectangle {
                         theme: page.theme
                         onAddRequested: page.factAddRequested()
                         onEditRequested: function (fact) { page.factEditRequested(fact) }
+                    }
+
+                    // Agents (3.1) and their activity (3.2)
+                    AgentsCard {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: body.columns
+                        store: page.store
+                        theme: page.theme
+                        onCopyRequested: function (text, message) { page.copyRequested(text, message) }
                     }
 
                     // Chats
@@ -277,7 +288,7 @@ Rectangle {
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
                                 spacing: 6
                                 Text { text: "Where this project lives"; color: page.theme.text; font.family: page.theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
-                                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "On this device only. No agent or app outside LocoBrain can read it."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
+                                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: page.store.connectable ? "On this device only. Agents you connected under Agents can read it; nothing else outside LocoBrain can." : "On this device only. No agent or app outside LocoBrain can read it."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 13 }
                                 PillButton { Layout.topMargin: 6; theme: page.theme; small: true; kind: "danger"; text: "Delete project"; onClicked: page.deleteRequested() }
                             }
                         }

@@ -34,6 +34,7 @@ struct Fact {
   std::string origin;                         // user | answer | manual
   std::optional<std::string> conversation_id;
   std::optional<std::string> message_id;      // the answer it was learned from
+  std::optional<std::string> author;          // 3.1: the agent connection that proposed it
   int64_t created_at = 0;
   int64_t updated_at = 0;
 };
@@ -45,7 +46,8 @@ constexpr size_t kMaxFact = 500;  // bytes
 std::optional<Fact> add_fact(Store& store, const std::string& project_id, const std::string& text,
                              const std::string& status, const std::string& origin,
                              const std::optional<std::string>& conversation_id = std::nullopt,
-                             const std::optional<std::string>& message_id = std::nullopt);
+                             const std::optional<std::string>& message_id = std::nullopt,
+                             const std::optional<std::string>& author = std::nullopt);
 std::optional<Fact> get_fact(Store& store, const std::string& id);
 // Candidates and active facts, candidates first, newest first (rejected
 // ones are kept but not listed).

@@ -135,6 +135,34 @@ CREATE TABLE facts (
 );
 CREATE INDEX facts_by_project ON facts(project_id, status);
 )sql",
+    // 4: 3.1 / 3.2. Agents: who may reach a Connectable project (token kept
+    // only as a hash), what they did (the access log), and who proposed a fact.
+    R"sql(
+ALTER TABLE facts ADD COLUMN author TEXT;
+CREATE TABLE connections (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  label        TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  access       TEXT NOT NULL CHECK (access IN ('read', 'read_write')),
+  expires_at   INTEGER,
+  created_at   INTEGER NOT NULL,
+  last_used_at INTEGER,
+  revoked_at   INTEGER
+);
+CREATE INDEX connections_by_project ON connections(project_id);
+CREATE TABLE access_log (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  connection_id TEXT,
+  label         TEXT NOT NULL,
+  action        TEXT NOT NULL,
+  detail        TEXT NOT NULL,
+  outcome       TEXT NOT NULL CHECK (outcome IN ('ok', 'denied', 'error')),
+  at            INTEGER NOT NULL
+);
+CREATE INDEX access_by_project ON access_log(project_id, at);
+)sql",
 };
 
 constexpr int kStepCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));

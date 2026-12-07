@@ -78,6 +78,7 @@ void Db::exec(std::string_view sql) {
 Stmt Db::prepare(std::string_view sql) { return Stmt(db_, sql); }
 
 int Db::changes() const { return sqlite3_changes(db_); }
+int64_t Db::last_insert_rowid() const { return sqlite3_last_insert_rowid(db_); }
 
 Stmt::Stmt(sqlite3* db, std::string_view sql) : db_(db) {
   if (sqlite3_prepare_v2(db_, sql.data(), static_cast<int>(sql.size()), &stmt_, nullptr) != SQLITE_OK)

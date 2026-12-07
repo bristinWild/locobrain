@@ -21,6 +21,8 @@
 #include "gateway.h"
 #include "logos_gateway_transport.h"
 #include "logos_storage_transport.h"
+#include "mcp_server.h"
+#include "locobrain_core/access.h"
 #include "locobrain_core/crypt.h"
 #include "locobrain_core/facts.h"
 #include "locobrain_core/importer.h"
@@ -66,6 +68,7 @@ QJsonObject factJson(const locobrain_core::Fact& f) {
       {QStringLiteral("origin"), q(f.origin)},
       {QStringLiteral("conversationId"), f.conversation_id ? QJsonValue(q(*f.conversation_id)) : QJsonValue()},
       {QStringLiteral("messageId"), f.message_id ? QJsonValue(q(*f.message_id)) : QJsonValue()},
+      {QStringLiteral("author"), f.author ? QJsonValue(q(*f.author)) : QJsonValue()},
       {QStringLiteral("createdAt"), static_cast<double>(f.created_at)},
       {QStringLiteral("updatedAt"), static_cast<double>(f.updated_at)},
   };
@@ -198,6 +201,7 @@ LocobrainBackend::LocobrainBackend() {
 LocobrainBackend::~LocobrainBackend() {
   cancelSearch();
   stopImport();
+  stopMcp();
   stopEmbedder();
   stopLearner();
   if (backup_) backup_->cancel();
@@ -274,6 +278,7 @@ void LocobrainBackend::onContextReady() {
   if (store_) {
     startEmbedder();
     startLearner();
+    syncMcp();
   }
   autoTimer_.start(autoRefreshMs);
   auto* transport = new LogosGatewayTransport(this);
@@ -297,6 +302,7 @@ void LocobrainBackend::startForTests(GatewayTransport* transport, const QString&
   if (store_) {
     startEmbedder();
     startLearner();
+    syncMcp();
   }
   autoTimer_.start(autoRefreshMs);
   startGateway(transport);
@@ -326,6 +332,7 @@ void LocobrainBackend::wipeKey() {
 void LocobrainBackend::closeStore() {
   cancelSearch();
   stopImport();
+  stopMcp();
   stopEmbedder();
   stopLearner();
   autoQueue_.clear();
@@ -338,6 +345,7 @@ void LocobrainBackend::reopenStore() {
   if (store_) {
     startEmbedder();
     startLearner();
+    syncMcp();
   }
 }
 
@@ -633,6 +641,7 @@ QString LocobrainBackend::setBackupAuto(bool on) {
 LogosShutdown LocobrainBackend::aboutToUnload() {
   if (importRunning_) std::cerr << "[locobrain] closing: cancelling the import" << std::endl;
   stopImport();
+  stopMcp();
   stopEmbedder();
   stopLearner();
   cancelSearch();
@@ -721,6 +730,7 @@ QString LocobrainBackend::deleteProject(QString id) {
     }
     store_->delete_project(s(id));
     refreshProjects();
+    syncMcp();
     std::cerr << "[locobrain] project deleted " << s(id) << std::endl;
     return ok();
   });
@@ -1727,5 +1737,169 @@ QString LocobrainBackend::sourcePassages(QString sourceId) {
       arr.append(hitJson(h, 100000));
     }
     return ok({{QStringLiteral("source"), sourceJson(*src)}, {QStringLiteral("passages"), arr}});
+  });
+}
+
+// ── Agents (3.1) and the access log (3.2) ────────────────────────────────────
+
+namespace {
+
+QString shellQuote(const QString& v) {
+  static const QString safe = QStringLiteral("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-");
+  bool plain = !v.isEmpty();
+  for (QChar c : v) if (!safe.contains(c)) { plain = false; break; }
+  if (plain) return v;
+  QString t = v;
+  t.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+  return QLatin1Char('\'') + t + QLatin1Char('\'');
+}
+
+QString slug(const QString& name) {
+  QString out;
+  for (QChar c : name.toLower()) out += c.isLetterOrNumber() && c.unicode() < 128 ? c : QLatin1Char('-');
+  while (out.contains(QStringLiteral("--"))) out.replace(QStringLiteral("--"), QStringLiteral("-"));
+  out = out.mid(out.startsWith(QLatin1Char('-')) ? 1 : 0);
+  if (out.endsWith(QLatin1Char('-'))) out.chop(1);
+  return out.isEmpty() ? QStringLiteral("project") : out.left(30);
+}
+
+QJsonObject connectionJson(const locobrain_core::Connection& c, qint64 now) {
+  const bool active = !c.revoked_at && !(c.expires_at && *c.expires_at <= now);
+  return QJsonObject{
+      {QStringLiteral("id"), q(c.id)},
+      {QStringLiteral("label"), q(c.label)},
+      {QStringLiteral("access"), q(c.access)},
+      {QStringLiteral("expiresAt"), c.expires_at ? QJsonValue(static_cast<double>(*c.expires_at)) : QJsonValue()},
+      {QStringLiteral("createdAt"), static_cast<double>(c.created_at)},
+      {QStringLiteral("lastUsedAt"), c.last_used_at ? QJsonValue(static_cast<double>(*c.last_used_at)) : QJsonValue()},
+      {QStringLiteral("revokedAt"), c.revoked_at ? QJsonValue(static_cast<double>(*c.revoked_at)) : QJsonValue()},
+      {QStringLiteral("active"), active},
+  };
+}
+
+}  // namespace
+
+void LocobrainBackend::publishAgents() {
+  const bool on = mcp_ && mcp_->running();
+  const QString helper = McpServer::helperPath(dataPath_.isEmpty() ? QString() : QFileInfo(dataPath_).absolutePath());
+  setAgentJson(toJson({{QStringLiteral("state"), on ? QStringLiteral("listening") : QStringLiteral("off")},
+                       {QStringLiteral("socket"), on ? mcp_->socketPath() : McpServer::defaultSocketPath()},
+                       {QStringLiteral("helper"), helper},
+                       {QStringLiteral("helperFound"), QFileInfo(helper).isFile()},
+                       {QStringLiteral("seq"), static_cast<double>(agentSeq_)}}));
+}
+
+void LocobrainBackend::stopMcp() {
+  if (mcp_) mcp_->stop();
+  if (agentJson().isEmpty() == false) publishAgents();
+}
+
+void LocobrainBackend::syncMcp() {
+  bool any = false;
+  if (store_ && !dataPath_.isEmpty())
+    for (const auto& p : store_->list_projects())
+      if (p.privacy_mode == "connectable") { any = true; break; }
+  if (!any) {
+    if (mcp_ && mcp_->running()) mcp_->stop();
+    publishAgents();
+    return;
+  }
+  if (!mcp_) {
+    mcp_ = std::make_unique<McpServer>();
+    QObject::connect(mcp_.get(), &McpServer::activity, this, [this] { ++agentSeq_; publishAgents(); });
+  }
+  if (!mcp_->running()) {
+    const QString err = mcp_->start(McpServer::defaultSocketPath(), dataPath_.toStdString(), dbKey_,
+                                    [this] { return embeddingModel(); });
+    if (!err.isEmpty()) std::cerr << "[locobrain] agent door not opened: " << err.toStdString() << std::endl;
+    else std::cerr << "[locobrain] agent door open (owner-only socket)" << std::endl;
+  }
+  publishAgents();
+}
+
+QString LocobrainBackend::setProjectPrivacy(QString projectId, QString mode) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    store_->set_project_privacy(s(projectId), s(mode));
+    refreshProjects();
+    syncMcp();
+    std::cerr << "[locobrain] project " << s(projectId) << " is now " << s(mode) << std::endl;
+    return ok({{QStringLiteral("project"), projectJson(*store_->get_project(s(projectId)))}});
+  });
+}
+
+QString LocobrainBackend::createConnection(QString projectId, QString label, QString access, int days) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    std::optional<int64_t> expires;
+    if (days > 0) expires = store_->now() + static_cast<int64_t>(std::min(days, 3650)) * 86400000LL;
+    const auto made = locobrain_core::create_connection(*store_, s(projectId), s(label), s(access), expires);
+    syncMcp();
+    const auto project = store_->get_project(s(projectId));
+    const QString helper = McpServer::helperPath(dataPath_.isEmpty() ? QString() : QFileInfo(dataPath_).absolutePath());
+    const QString sock = mcp_ && mcp_->running() ? mcp_->socketPath() : McpServer::defaultSocketPath();
+    const QString token = q(made.token);
+    const QString name = q(project->name);
+    const QString args = QStringLiteral("--socket %1 --token %2 --project %3").arg(shellQuote(sock), token, shellQuote(name));
+    QJsonObject cfg{{QStringLiteral("command"), helper},
+                    {QStringLiteral("args"), QJsonArray{QStringLiteral("--socket"), sock, QStringLiteral("--token"), token,
+                                                        QStringLiteral("--project"), name}}};
+    const QString config = QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("mcpServers"),
+        QJsonObject{{QStringLiteral("locobrain-") + slug(name), cfg}}}}).toJson(QJsonDocument::Indented));
+    std::cerr << "[locobrain] agent connection made for project " << s(projectId) << " (" << s(access) << ")" << std::endl;
+    return ok({{QStringLiteral("token"), token},
+               {QStringLiteral("connection"), connectionJson(made.connection, store_->now())},
+               {QStringLiteral("commands"),
+                QJsonObject{{QStringLiteral("claude"),
+                             QStringLiteral("claude mcp add locobrain-%1 -- %2 %3").arg(slug(name), shellQuote(helper), args)},
+                            {QStringLiteral("config"), config},
+                            {QStringLiteral("helper"), helper},
+                            {QStringLiteral("socket"), sock}}}});
+  });
+}
+
+QString LocobrainBackend::listConnections(QString projectId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    if (!store_->get_project(s(projectId))) throw locobrain_core::StoreError("project not found");
+    QJsonArray arr;
+    const qint64 now = store_->now();
+    for (const auto& c : locobrain_core::list_connections(*store_, s(projectId))) arr.append(connectionJson(c, now));
+    return ok({{QStringLiteral("connections"), arr}});
+  });
+}
+
+QString LocobrainBackend::revokeConnection(QString connectionId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    locobrain_core::revoke_connection(*store_, s(connectionId));
+    std::cerr << "[locobrain] agent connection revoked" << std::endl;
+    return ok();
+  });
+}
+
+QString LocobrainBackend::removeConnection(QString connectionId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    locobrain_core::delete_connection(*store_, s(connectionId));
+    return ok();
+  });
+}
+
+QString LocobrainBackend::listAccess(QString projectId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    if (!store_->get_project(s(projectId))) throw locobrain_core::StoreError("project not found");
+    QJsonArray arr;
+    for (const auto& e : locobrain_core::list_access(*store_, s(projectId), 200))
+      arr.append(QJsonObject{{QStringLiteral("id"), static_cast<double>(e.id)},
+                             {QStringLiteral("connectionId"), nullable(e.connection_id)},
+                             {QStringLiteral("label"), q(e.label)},
+                             {QStringLiteral("action"), q(e.action)},
+                             {QStringLiteral("detail"), q(e.detail)},
+                             {QStringLiteral("outcome"), q(e.outcome)},
+                             {QStringLiteral("at"), static_cast<double>(e.at)}});
+    return ok({{QStringLiteral("entries"), arr}});
+  });
+}
+
+QString LocobrainBackend::clearAccessLog(QString projectId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    locobrain_core::clear_access_log(*store_, s(projectId));
+    return ok();
   });
 }

@@ -16,6 +16,7 @@ Rectangle {
     property bool showAll: false
 
     function originText(f) {
+        if (f.author) return "Suggested by " + f.author + " (an agent)"
         return f.origin === "user" ? "You said this in a chat"
              : f.origin === "answer" ? "From an answer, backed by its sources"
              : "Added by you"

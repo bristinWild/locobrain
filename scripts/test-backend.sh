@@ -11,6 +11,9 @@ run() {
   cmake --build build/backend-tests -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
   QT_QPA_PLATFORM=offscreen build/backend-tests/gateway_test
   QT_QPA_PLATFORM=offscreen build/backend-tests/data_location_test
+  # The agent helper (3.1) is one plain file: it must build warning-free on its own.
+  c++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/backend-tests/locobrain-mcp tools/locobrain-mcp.cpp
+  build/backend-tests/locobrain-mcp --help 2>/dev/null
 }
 if [ "${LOCOBRAIN_NO_NIX:-}" = "1" ]; then
   run

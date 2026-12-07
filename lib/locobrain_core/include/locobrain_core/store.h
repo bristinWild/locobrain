@@ -16,7 +16,7 @@ struct Project {
   std::string name;
   std::string instructions;
   std::optional<std::string> default_model;  // nullopt: use the app default
-  std::string privacy_mode;                  // "private" (Phase 1 always)
+  std::string privacy_mode;                  // "private" | "connectable" (3.1)
   std::string learning = "review";           // 2.3: off | review | auto
   int64_t created_at = 0;                    // ms since epoch
   int64_t updated_at = 0;
@@ -79,6 +79,7 @@ class Store {
   // 2.3: "off" (learn nothing from chats), "review" (facts wait for the
   // user), "auto" (what the user says is remembered at once).
   void set_project_learning(const std::string& id, const std::string& mode);
+  void set_project_privacy(const std::string& id, const std::string& mode);  // private | connectable
   void delete_project(const std::string& id);  // also its conversations and messages
 
   // ── Conversations ──────────────────────────────────────────────────────────

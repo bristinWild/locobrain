@@ -75,6 +75,7 @@ Item {
                 onMapRequested: function (sourceId) { appStore.openMap(sourceId) }
                 onFactAddRequested: factDialog.openFor("", "")
                 onFactEditRequested: function (fact) { factDialog.openFor(fact.id, fact.text) }
+                onCopyRequested: function (text, message) { root.copyText(text, message) }
             }
             ChatPage {
                 anchors.fill: parent

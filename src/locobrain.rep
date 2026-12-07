@@ -296,4 +296,24 @@ class Locobrain
     SLOT(QString restoreBackup(QString passphrase))
     // A nightly backup when something changed (needs a ready node).
     SLOT(QString setBackupAuto(bool on))
+
+    // ── Agents (3.1) and the access log (3.2) ────────────────────────────────
+    // {"state": "off" | "listening", "socket", "helper", "helperFound" (bool),
+    //  "seq"}: "listening" while the database is unlocked and some project is
+    // Connectable. seq grows each time an agent did something (refresh the log).
+    PROP(QString agentJson="" READONLY)
+
+    // mode: "private" | "connectable". {"ok": true, "project": {...}}.
+    SLOT(QString setProjectPrivacy(QString projectId, QString mode))
+    // access: "read" | "read_write"; days: how long it lasts (0 = never expires).
+    // {"ok": true, "token", "connection": {...}, "commands": {"claude", "config", "helper", "socket"}}.
+    // The token is shown once and never stored.
+    SLOT(QString createConnection(QString projectId, QString label, QString access, int days))
+    // {"ok": true, "connections": [{"id", "label", "access", "expiresAt", "createdAt", "lastUsedAt", "revokedAt", "active"}]}
+    SLOT(QString listConnections(QString projectId))
+    SLOT(QString revokeConnection(QString connectionId))
+    SLOT(QString removeConnection(QString connectionId))
+    // {"ok": true, "entries": [{"id", "connectionId", "label", "action", "detail", "outcome", "at"}]} newest first
+    SLOT(QString listAccess(QString projectId))
+    SLOT(QString clearAccessLog(QString projectId))
 }

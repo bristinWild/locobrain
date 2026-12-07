@@ -56,3 +56,4 @@ void test_meaning();
 void test_facts();
 void test_map();
 void test_crypt();
+void test_access();
