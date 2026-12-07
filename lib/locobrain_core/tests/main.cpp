@@ -28,6 +28,7 @@ int main() {
   run("meaning", test_meaning);
   run("facts", test_facts);
   run("map", test_map);
+  run("crypt", test_crypt);
   if (lbtest::failures) {
     std::fprintf(stderr, "%d of %d checks failed\n", lbtest::failures, lbtest::checks);
     return 1;

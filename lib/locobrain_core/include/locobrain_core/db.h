@@ -18,6 +18,12 @@ class DbError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// The file is encrypted and the key is missing or wrong. Never says which.
+class DbLocked : public DbError {
+ public:
+  using DbError::DbError;
+};
+
 class Stmt;
 
 // A thin RAII wrapper over one SQLite connection.
@@ -25,7 +31,10 @@ class Db {
  public:
   // Opens (or creates) the database at `path`; ":memory:" for tests.
   // Turns on foreign keys and WAL, and makes a new file owner-only (0600).
-  explicit Db(const std::string& path);
+  // A non-empty `key` is the passphrase: a new file is created encrypted, an
+  // existing one must be encrypted with that passphrase. An encrypted file
+  // opened with no key or a wrong key throws DbLocked.
+  explicit Db(const std::string& path, const std::string& key = {});
   ~Db();
   Db(const Db&) = delete;
   Db& operator=(const Db&) = delete;

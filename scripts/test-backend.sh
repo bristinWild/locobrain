@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and runs the backend tests (tests/backend): the AI Gateway client
-# against a fake gateway, and the data-folder move. Qt 6, CMake and SQLite
+# against a fake gateway, and the data-folder move. Qt 6, CMake and SQLCipher
 # come from nixpkgs; LOCOBRAIN_NO_NIX=1 uses the system's instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +16,6 @@ if [ "${LOCOBRAIN_NO_NIX:-}" = "1" ]; then
   run
 else
   export -f run
-  nix shell nixpkgs#cmake nixpkgs#qt6.qtbase nixpkgs#sqlite.dev nixpkgs#sqlite.out nixpkgs#pkg-config \
-    --command bash -c 'set -euo pipefail; export CMAKE_PREFIX_PATH="$(nix build --no-link --print-out-paths nixpkgs#qt6.qtbase):$(nix build --no-link --print-out-paths nixpkgs#sqlite.dev):$(nix build --no-link --print-out-paths nixpkgs#sqlite.out)"; run'
+  nix shell nixpkgs#cmake nixpkgs#qt6.qtbase nixpkgs#pkg-config \
+    --command bash -c 'set -euo pipefail; export CMAKE_PREFIX_PATH="$(nix build --no-link --print-out-paths nixpkgs#qt6.qtbase):$(nix build --no-link --print-out-paths nixpkgs#sqlcipher.dev):$(nix build --no-link --print-out-paths nixpkgs#sqlcipher.out):$(nix build --no-link --print-out-paths nixpkgs#openssl.dev):$(nix build --no-link --print-out-paths nixpkgs#openssl.out)"; run'
 fi

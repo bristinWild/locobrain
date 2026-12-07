@@ -59,7 +59,9 @@ class Store {
   using Clock = std::function<int64_t()>;  // ms since epoch
 
   // Opens the database at `path` (":memory:" in tests) and migrates it.
-  explicit Store(const std::string& path, Clock clock = {});
+  // `key`: the database passphrase (empty: unencrypted). Throws DbLocked when
+  // the file is encrypted and the key is missing or wrong.
+  explicit Store(const std::string& path, Clock clock = {}, const std::string& key = {});
 
   // ── Limits ─────────────────────────────────────────────────────────────────
   static constexpr size_t kMaxProjectName = 80;          // characters

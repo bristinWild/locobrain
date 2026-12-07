@@ -118,10 +118,18 @@ Item {
         }
     }
 
+    // Locked (2.4): the passphrase screen covers everything.
+    LockScreen {
+        anchors.fill: parent
+        visible: appStore.locked
+        store: appStore; theme: appTheme
+        z: 20
+    }
+
     // Startup / failure overlay: until the backend reports ready.
     Rectangle {
         anchors.fill: parent
-        visible: !appStore.ready
+        visible: !appStore.ready && !appStore.locked
         color: appTheme.sidebar
         ColumnLayout {
             anchors.centerIn: parent

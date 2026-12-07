@@ -19,6 +19,9 @@ QtObject {
     readonly property bool ready: viewReady && backend !== null && !!backend.ready
     readonly property string status: backend ? String(backend.status || "") : ""
     readonly property string appVersion: backend ? String(backend.appVersion || "") : ""
+    // 2.4: the database is encrypted; locked until the passphrase is given.
+    readonly property bool encrypted: viewReady && backend !== null && !!backend.encrypted
+    readonly property bool locked: viewReady && backend !== null && !!backend.locked
     readonly property string dataPath: backend ? String(backend.dataPath || "") : ""
     readonly property var projects: {
         var v = parse(backend ? backend.projectsJson : "[]")
@@ -180,6 +183,30 @@ QtObject {
 
     // A call whose failure the user doesn't need to hear about.
     function quiet(pending, onOk) { call(pending, onOk, function () {}) }
+
+    // ── Encryption at rest (2.4) ─────────────────────────────────────────────
+    // done(ok, errorText). Passphrases are never stored or logged here.
+    function unlock(pass, done) {
+        call(backend.unlock(pass), function () { done(true, "") }, function (err) { done(false, err) })
+    }
+    function enableEncryption(pass, done) {
+        call(backend.enableEncryption(pass), function () { done(true, "") }, function (err) { done(false, err) })
+    }
+    function changePassphrase(current, next, done) {
+        call(backend.changePassphrase(current, next), function () { done(true, "") }, function (err) { done(false, err) })
+    }
+    function lockNow() {
+        call(backend.lockNow(), function () {
+            projectsReset()
+        })
+    }
+    // Forget what was on screen so nothing stays visible after locking.
+    function projectsReset() {
+        conversations = []; conversation = null; sources = []; facts = []
+        messages.clear()
+        selectedProjectId = ""
+        page = "home"
+    }
 
     // ── Projects ─────────────────────────────────────────────────────────────
     function openProject(id) {

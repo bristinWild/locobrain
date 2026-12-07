@@ -15,7 +15,9 @@
 // Grows milestone by milestone (docs/DEVELOPMENT.md, section 5):
 //   1.1 skeleton, 1.3 projects, 1.4 chats and messages, 1.5 settings,
 //   1.7 AI Gateway moved into the backend (gatewayJson, streamJson),
-//   2.1 memory: sources, folder import, search, citations.
+//   2.1 memory: sources, folder import, search, citations,
+//   2.2 meaning search, 2.3 remembered facts and the memory map,
+//   2.4 encryption at rest (passphrase).
 
 class Locobrain
 {
@@ -36,6 +38,13 @@ class Locobrain
     // data folder the host gives the backend module (1.7; the pre-1.7 database
     // is copied there once).
     PROP(QString dataPath="" READONLY)
+
+    // Encryption at rest (2.4). `encrypted`: the database file is encrypted
+    // with a passphrase. `locked`: it is, and no passphrase has been given in
+    // this run, so nothing else works yet (ready stays false). The view shows
+    // an unlock screen until unlock() succeeds.
+    PROP(bool encrypted=false READONLY)
+    PROP(bool locked=false READONLY)
 
     // First call the view makes once its replica is connected:
     //   {"ok": true, "version": "0.1.0", "ready": true, "status": "Ready",
@@ -237,4 +246,26 @@ class Locobrain
     //   {"ok", "source": {…}, "passages": [{"label", "heading", "lineStart",
     //    "lineEnd", "text", "kind", "title", "path", "sourceId"}]}
     SLOT(QString sourcePassages(QString sourceId))
+
+    // ── Encryption at rest (2.4) ──────────────────────────────────────────────
+    // The whole database (chats, notes, passages, meaning vectors, facts) is
+    // encrypted with a key made from a passphrase (SQLCipher: AES-256, the
+    // passphrase stretched by PBKDF2). There is no reset: a forgotten
+    // passphrase can't be recovered. Passphrases are at least 8 characters.
+    // The passphrase crosses to the backend once per call and is kept only in
+    // memory while unlocked.
+    //
+    // All return {"ok": true} or {"ok": false, "error": "…"}.
+
+    // Opens a locked database. A wrong passphrase: error "That passphrase
+    // doesn't work."
+    SLOT(QString unlock(QString passphrase))
+    // Encrypts a plain database. Refused while an answer or import runs. The
+    // plain file is replaced only after the encrypted copy is checked, then
+    // overwritten and deleted.
+    SLOT(QString enableEncryption(QString passphrase))
+    SLOT(QString changePassphrase(QString current, QString next))
+    // Forgets the passphrase and closes the database: the unlock screen
+    // returns. Refused while an answer is running.
+    SLOT(QString lockNow())
 }

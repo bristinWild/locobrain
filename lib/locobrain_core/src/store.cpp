@@ -61,7 +61,10 @@ constexpr const char* kMessageColumns =
 
 }  // namespace
 
-Store::Store(const std::string& path, Clock clock) : db_(path), clock_(std::move(clock)) { migrate(db_); }
+Store::Store(const std::string& path, Clock clock, const std::string& key)
+    : db_(path, key), clock_(std::move(clock)) {
+  migrate(db_);
+}
 
 int64_t Store::now() {
   if (clock_) return clock_();

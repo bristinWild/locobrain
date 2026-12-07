@@ -74,6 +74,10 @@ public:
   QString cancelImport() override;
   QString browseFolder(QString path) override;
   QString searchMemory(QString projectId, QString query) override;
+  QString unlock(QString passphrase) override;
+  QString enableEncryption(QString passphrase) override;
+  QString changePassphrase(QString current, QString next) override;
+  QString lockNow() override;
   QString checkEmbeddings() override;
   QString projectOpened(QString projectId) override;
   QString listFacts(QString projectId) override;
@@ -110,6 +114,11 @@ protected:
 
 private:
   void openStore(const QString& dir);
+  // 2.4: closes the database and stops everything that holds a connection.
+  void closeStore();
+  void wipeKey();
+  // Opens it again (with dbKey_) and restarts the workers.
+  void reopenStore();
   void startGateway(GatewayTransport* transport);
   // Republishes projectsJson from the store.
   void refreshProjects();
@@ -136,7 +145,7 @@ private:
   void startEmbedder();
   void stopEmbedder();
   void wakeEmbedder();
-  void embedLoop(const std::string& dbPath);
+  void embedLoop(const std::string& dbPath, const std::string& key);
   void publishEmbed(const QJsonObject& o);
   std::optional<locobrain_core::QueryVector> queryVector(const std::string& projectId, const std::string& text,
                                                          int timeoutMs);
@@ -159,11 +168,13 @@ private:
   void startLearner();
   void stopLearner();
   void queueLearning(const QString& answerId);
-  void learnLoop(const std::string& dbPath);
+  void learnLoop(const std::string& dbPath, const std::string& key);
   void learnOne(locobrain_core::Store& store, const LearnJob& job);
 
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;
+  QString dir_;                  // the data folder
+  std::string dbKey_;            // the passphrase while unlocked ("" = not encrypted or locked)
   std::unique_ptr<GatewayTransport> transport_;   // the real one (owned) when hosted
   std::unique_ptr<Gateway> gateway_;
   // The answer being written

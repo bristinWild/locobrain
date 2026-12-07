@@ -18,6 +18,7 @@
 #include "data_location.h"
 #include "gateway.h"
 #include "logos_gateway_transport.h"
+#include "locobrain_core/crypt.h"
 #include "locobrain_core/facts.h"
 #include "locobrain_core/importer.h"
 #include "locobrain_core/info.h"
@@ -200,6 +201,7 @@ LocobrainBackend::~LocobrainBackend() {
   gateway_.reset();
   transport_.reset();
   store_.reset();
+  wipeKey();
   std::cerr << "[locobrain] backend stopped" << std::endl;
 }
 
@@ -214,11 +216,24 @@ void LocobrainBackend::openStore(const QString& dir) {
   const auto moved = data_location::migrateIfNeeded(dir, data_location::legacyDirs());
   if (moved.copied) std::cerr << "[locobrain] database copied from the pre-1.7 folder" << std::endl;
   else if (!moved.error.isEmpty()) std::cerr << "[locobrain] couldn't copy the pre-1.7 database: " << moved.error.toStdString() << std::endl;
+  dir_ = dir;
   dataPath_ = QDir(dir).filePath(QStringLiteral("locobrain.sqlite3"));
   setDataPath(dataPath_);
 
+  // 2.4: an encrypted file stays shut until the view sends the passphrase.
+  const bool fileEncrypted = locobrain_core::inspect_db_file(dataPath_.toStdString()) == locobrain_core::DbFile::Encrypted;
+  setEncrypted(fileEncrypted);
+  if (fileEncrypted && dbKey_.empty()) {
+    setLocked(true);
+    setReady(false);
+    setStatus(QStringLiteral("Locked"));
+    std::cerr << "[locobrain] database is encrypted: waiting for the passphrase" << std::endl;
+    return;
+  }
+
   try {
-    store_ = std::make_unique<locobrain_core::Store>(dataPath_.toStdString());
+    store_ = std::make_unique<locobrain_core::Store>(dataPath_.toStdString(), locobrain_core::Store::Clock{}, dbKey_);
+    setLocked(false);
     const int recovered = store_->recover_interrupted();
     const int imports = locobrain_core::recover_imports(*store_);
     const auto projects = store_->list_projects().size();
@@ -233,6 +248,13 @@ void LocobrainBackend::openStore(const QString& dir) {
     setTheme(validTheme(theme) ? theme : QStringLiteral("light"));
     setReady(true);
     setStatus(QStringLiteral("Ready"));
+  } catch (const locobrain_core::DbLocked&) {
+    store_.reset();
+    wipeKey();
+    setLocked(true);
+    setReady(false);
+    setStatus(QStringLiteral("Locked"));
+    std::cerr << "[locobrain] passphrase not accepted" << std::endl;
   } catch (const std::exception& e) {
     store_.reset();
     setReady(false);
@@ -243,8 +265,10 @@ void LocobrainBackend::openStore(const QString& dir) {
 
 void LocobrainBackend::onContextReady() {
   openStore(data_location::chooseDir(QString::fromStdString(instancePersistencePath())));
-  startEmbedder();
-  startLearner();
+  if (store_) {
+    startEmbedder();
+    startLearner();
+  }
   autoTimer_.start(autoRefreshMs);
   auto* transport = new LogosGatewayTransport(this);
   startGateway(transport);
@@ -263,8 +287,10 @@ void LocobrainBackend::onContextReady() {
 
 void LocobrainBackend::startForTests(GatewayTransport* transport, const QString& dir) {
   openStore(dir);
-  startEmbedder();
-  startLearner();
+  if (store_) {
+    startEmbedder();
+    startLearner();
+  }
   autoTimer_.start(autoRefreshMs);
   startGateway(transport);
 }
@@ -280,6 +306,115 @@ void LocobrainBackend::startGateway(GatewayTransport* transport) {
                    [this](const QString& id, const QString& st, const QString& text, const QString& model,
                           const QString& error) { onAnswerEnded(id, st, text, model, error); });
   gateway_->start();
+}
+
+void LocobrainBackend::wipeKey() {
+  // Best effort: overwrite the bytes before the string is released.
+  volatile char* p = dbKey_.empty() ? nullptr : &dbKey_[0];
+  for (size_t i = 0; p && i < dbKey_.size(); ++i) p[i] = 0;
+  dbKey_.clear();
+}
+
+void LocobrainBackend::closeStore() {
+  cancelSearch();
+  stopImport();
+  stopEmbedder();
+  stopLearner();
+  autoQueue_.clear();
+  store_.reset();
+  setReady(false);
+}
+
+void LocobrainBackend::reopenStore() {
+  openStore(dir_);
+  if (store_) {
+    startEmbedder();
+    startLearner();
+  }
+}
+
+namespace {
+constexpr int kMinPassphrase = 8;
+constexpr int kMaxPassphrase = 256;
+QString passphraseProblem(const QString& p) {
+  if (p.size() < kMinPassphrase) return QStringLiteral("Use at least 8 characters.");
+  if (p.size() > kMaxPassphrase) return QStringLiteral("That passphrase is too long.");
+  return QString();
+}
+}  // namespace
+
+QString LocobrainBackend::unlock(QString passphrase) {
+  if (!locked() || store_) return fail(QStringLiteral("LocoBrain isn't locked."));
+  if (passphrase.isEmpty()) return fail(QStringLiteral("Type your passphrase."));
+  dbKey_ = passphrase.toStdString();
+  reopenStore();
+  if (!store_) {
+    wipeKey();
+    return fail(locked() ? QStringLiteral("That passphrase doesn't work.")
+                         : QStringLiteral("Couldn't open the database."));
+  }
+  return ok();
+}
+
+QString LocobrainBackend::enableEncryption(QString passphrase) {
+  if (!store_) return fail(QStringLiteral("Storage isn't ready yet"));
+  if (encrypted()) return fail(QStringLiteral("Your data is already encrypted."));
+  if (const auto bad = passphraseProblem(passphrase); !bad.isEmpty()) return fail(bad);
+  if (answerBusy() || importRunning_)
+    return fail(QStringLiteral("Wait for the running answer or import to finish, then try again."));
+  closeStore();
+  QString error;
+  try {
+    locobrain_core::encrypt_database(dataPath_.toStdString(), passphrase.toStdString());
+    dbKey_ = passphrase.toStdString();
+    std::cerr << "[locobrain] database encrypted" << std::endl;
+  } catch (const std::exception& e) {
+    std::cerr << "[locobrain] encryption failed: " << e.what() << std::endl;
+    error = QStringLiteral("Couldn't encrypt your data. Nothing was changed.");
+  }
+  reopenStore();
+  if (!error.isEmpty()) return fail(error);
+  if (!store_) return fail(QStringLiteral("Your data was encrypted but couldn't be reopened. Restart LocoBrain."));
+  return ok();
+}
+
+QString LocobrainBackend::changePassphrase(QString current, QString next) {
+  if (!store_) return fail(QStringLiteral("Storage isn't ready yet"));
+  if (!encrypted()) return fail(QStringLiteral("Your data isn't encrypted yet."));
+  if (current.toStdString() != dbKey_) return fail(QStringLiteral("The current passphrase is wrong."));
+  if (const auto bad = passphraseProblem(next); !bad.isEmpty()) return fail(bad);
+  if (answerBusy() || importRunning_)
+    return fail(QStringLiteral("Wait for the running answer or import to finish, then try again."));
+  closeStore();
+  QString error;
+  try {
+    locobrain_core::change_passphrase(dataPath_.toStdString(), dbKey_, next.toStdString());
+    dbKey_ = next.toStdString();
+    std::cerr << "[locobrain] passphrase changed" << std::endl;
+  } catch (const std::exception& e) {
+    std::cerr << "[locobrain] change passphrase failed: " << e.what() << std::endl;
+    error = QStringLiteral("Couldn't change the passphrase. The old one still works.");
+  }
+  reopenStore();
+  if (!error.isEmpty()) return fail(error);
+  if (!store_) return fail(QStringLiteral("Couldn't reopen your data. Restart LocoBrain."));
+  return ok();
+}
+
+QString LocobrainBackend::lockNow() {
+  if (!encrypted()) return fail(QStringLiteral("Turn on encryption first."));
+  if (!store_) return ok();
+  if (answerBusy()) return fail(QStringLiteral("Stop the running answer first."));
+  closeStore();
+  wipeKey();
+  setLocked(true);
+  setStatus(QStringLiteral("Locked"));
+  setProjectsJson(QStringLiteral("[]"));
+  setStreamJson(QString());
+  setImportJson(QString());
+  setLearnJson(QString());
+  std::cerr << "[locobrain] locked" << std::endl;
+  return ok();
 }
 
 LogosShutdown LocobrainBackend::aboutToUnload() {
@@ -303,6 +438,8 @@ QString LocobrainBackend::hello() {
       {QStringLiteral("status"), status()},
       {QStringLiteral("schema"), locobrain_core::schema_version()},
       {QStringLiteral("dataPath"), dataPath()},
+      {QStringLiteral("encrypted"), encrypted()},
+      {QStringLiteral("locked"), locked()},
   });
 }
 
@@ -741,7 +878,7 @@ QString LocobrainBackend::startImport(const QString& projectId, const QString& p
                                       bool automatic) {
   if (importRunning_) throw locobrain_core::StoreError("An import is already running. Wait for it or cancel it.");
   if (importThread_.joinable()) importThread_.join();  // the last one, already finished
-  if (dataPath_.isEmpty()) throw locobrain_core::StoreError("Storage isn't ready yet");
+  if (dataPath_.isEmpty() || !store_) throw locobrain_core::StoreError("Storage isn't ready yet");
 
   importCancel_ = false;
   importRunning_ = true;
@@ -766,10 +903,11 @@ QString LocobrainBackend::startImport(const QString& projectId, const QString& p
               << std::endl;
 
   const std::string db = s(dataPath_), project = s(projectId), folder = s(path), refresh = s(refreshId);
-  importThread_ = std::thread([this, db, project, folder, refresh, base, automatic, seq]() {
+  const std::string key = dbKey_;
+  importThread_ = std::thread([this, db, key, project, folder, refresh, base, automatic, seq]() {
     QJsonObject result = base;
     try {
-      locobrain_core::Store worker(db);  // this thread's own connection
+      locobrain_core::Store worker(db, {}, key);  // this thread's own connection
       auto progress = [this, base, seq](const locobrain_core::ImportProgress& pr) {
         QJsonObject o = base;
         o.insert(QStringLiteral("state"), q(pr.stage));
@@ -879,13 +1017,14 @@ std::string LocobrainBackend::embeddingModel() {
 }
 
 void LocobrainBackend::startEmbedder() {
-  if (dataPath_.isEmpty() || embedThread_.joinable()) return;
+  if (dataPath_.isEmpty() || !store_ || embedThread_.joinable()) return;
   embedStop_ = false;
   publishEmbed({{QStringLiteral("state"), QStringLiteral("checking")},
                 {QStringLiteral("model"), QString()},
                 {QStringLiteral("address"), q(locobrain_core::ollama_address())}});
   const std::string db = s(dataPath_);
-  embedThread_ = std::thread([this, db] { embedLoop(db); });
+  const std::string key = dbKey_;
+  embedThread_ = std::thread([this, db, key] { embedLoop(db, key); });
 }
 
 void LocobrainBackend::stopEmbedder() {
@@ -911,13 +1050,13 @@ QString LocobrainBackend::checkEmbeddings() {
   return ok();
 }
 
-void LocobrainBackend::embedLoop(const std::string& dbPath) {
+void LocobrainBackend::embedLoop(const std::string& dbPath, const std::string& key) {
   using namespace std::chrono_literals;
   const locobrain_core::Ollama ollama;
   const QString address = q(ollama.address());
   std::unique_ptr<locobrain_core::Store> store;
   try {
-    store = std::make_unique<locobrain_core::Store>(dbPath);  // this thread's own connection
+    store = std::make_unique<locobrain_core::Store>(dbPath, locobrain_core::Store::Clock{}, key);  // this thread's own connection
   } catch (const std::exception& e) {
     std::cerr << "[locobrain] meaning search off: " << e.what() << std::endl;
     return;
@@ -1143,10 +1282,11 @@ QString LocobrainBackend::setProjectLearning(QString projectId, QString mode) {
 }
 
 void LocobrainBackend::startLearner() {
-  if (dataPath_.isEmpty() || learnThread_.joinable()) return;
+  if (dataPath_.isEmpty() || !store_ || learnThread_.joinable()) return;
   learnStop_ = false;
   const std::string db = s(dataPath_);
-  learnThread_ = std::thread([this, db] { learnLoop(db); });
+  const std::string key = dbKey_;
+  learnThread_ = std::thread([this, db, key] { learnLoop(db, key); });
 }
 
 void LocobrainBackend::stopLearner() {
@@ -1190,10 +1330,10 @@ void LocobrainBackend::waitForLearning(int timeoutMs) {
   }
 }
 
-void LocobrainBackend::learnLoop(const std::string& dbPath) {
+void LocobrainBackend::learnLoop(const std::string& dbPath, const std::string& key) {
   std::unique_ptr<locobrain_core::Store> store;
   try {
-    store = std::make_unique<locobrain_core::Store>(dbPath);
+    store = std::make_unique<locobrain_core::Store>(dbPath, locobrain_core::Store::Clock{}, key);
   } catch (const std::exception& e) {
     std::cerr << "[locobrain] learning off: " << e.what() << std::endl;
     return;

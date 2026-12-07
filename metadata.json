@@ -1,7 +1,7 @@
 {
   "name": "locobrain",
   "display_name": "LocoBrain",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "ui_qml",
   "interface": "universal",
   "category": "productivity",
@@ -24,23 +24,21 @@
   "nix": {
     "packages": {
       "build": [
-        "sqlite"
+        "sqlcipher",
+        "openssl"
       ],
       "runtime": [
-        "sqlite",
+        "sqlcipher",
+        "openssl",
         "nlohmann_json"
       ]
     },
     "external_libraries": [],
     "cmake": {
-      "find_packages": [
-        "SQLite3"
-      ],
+      "find_packages": [],
       "extra_sources": [],
       "extra_include_dirs": [],
-      "extra_link_libraries": [
-        "SQLite::SQLite3"
-      ]
+      "extra_link_libraries": []
     }
   }
 }

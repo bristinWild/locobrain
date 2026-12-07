@@ -1,6 +1,6 @@
 #include "locobrain_core/db.h"
 
-#include <sqlite3.h>
+#include "locobrain_core/sqlite.h"
 
 #include <filesystem>
 #include <utility>
@@ -20,7 +20,7 @@ namespace {
 
 }  // namespace
 
-Db::Db(const std::string& path) {
+Db::Db(const std::string& path, const std::string& key) {
   const bool on_disk = path != ":memory:" && !path.empty();
   const bool existed = on_disk && std::filesystem::exists(path);
   if (sqlite3_open_v2(path.c_str(), &db_,
@@ -36,6 +36,19 @@ Db::Db(const std::string& path) {
     throw DbError(msg);
   }
   sqlite3_busy_timeout(db_, 5000);
+  if (!key.empty() && sqlite3_key(db_, key.data(), static_cast<int>(key.size())) != SQLITE_OK) {
+    sqlite3_close(db_);
+    db_ = nullptr;
+    throw DbError("set passphrase");
+  }
+  // The first read proves the key (or that the file isn't encrypted).
+  if (sqlite3_exec(db_, "SELECT count(*) FROM sqlite_master;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    const int rc = sqlite3_errcode(db_);
+    sqlite3_close(db_);
+    db_ = nullptr;
+    if (rc == SQLITE_NOTADB) throw DbLocked("database is locked");
+    throw DbError("open database: unreadable");
+  }
   exec("PRAGMA foreign_keys = ON;");
   if (on_disk) {
     exec("PRAGMA journal_mode = WAL;");

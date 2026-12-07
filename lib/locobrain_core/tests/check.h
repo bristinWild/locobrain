@@ -55,3 +55,4 @@ void test_importer();
 void test_meaning();
 void test_facts();
 void test_map();
+void test_crypt();
