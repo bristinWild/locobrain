@@ -24,6 +24,25 @@ void encrypt_database(const std::string& path, const std::string& passphrase);
 void change_passphrase(const std::string& path, const std::string& old_passphrase,
                        const std::string& new_passphrase);
 
+// ── Backups (2.6) ────────────────────────────────────────────────────────────
+
+// Writes a consistent copy of the live encrypted database at `path` to `dest`
+// (SQLite's online backup, so chats can go on meanwhile). The copy is
+// encrypted with the same passphrase and is a single file (no -wal). `dest`
+// is replaced if it exists and is owner-only. Throws DbError / DbLocked.
+void snapshot_encrypted(const std::string& path, const std::string& passphrase, const std::string& dest);
+
+struct DbCheck {
+  bool ok = false;
+  int schema = 0;            // the schema version inside (0 when not ok)
+  std::string problem;       // "locked" | "damaged" | "newer" | "" (never user content)
+};
+
+// Opens an encrypted database file with `passphrase` and checks it: it opens
+// (else problem "locked"), passes integrity_check (else "damaged"), and its
+// schema isn't newer than this build knows (else "newer"). Never modifies it.
+DbCheck check_database(const std::string& path, const std::string& passphrase);
+
 // Overwrites a file with zeros and removes it (best effort on journaling disks).
 void wipe_file(const std::string& path);
 

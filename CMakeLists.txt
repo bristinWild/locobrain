@@ -31,6 +31,10 @@ logos_module(
         src/logos_gateway_transport.cpp
         src/data_location.h
         src/data_location.cpp
+        src/backup.h
+        src/backup.cpp
+        src/logos_storage_transport.h
+        src/logos_storage_transport.cpp
     INCLUDE_DIRS
         src
     LINK_LIBRARIES

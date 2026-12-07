@@ -115,9 +115,47 @@ void test_wipe_and_edge_keys() {
   CHECK_EQ(s.list_projects().size(), size_t(1));
 }
 
+void test_snapshot_and_check() {
+  TempDir t;
+  std::string pid;
+  {
+    Store s(t.file(), {}, "snap pass");
+    pid = s.create_project("Snap").id;
+    add_note(s, pid, "Note", std::string("Backed up: ") + kSecret);
+  }
+  const std::string dest = (t.dir / "backup.db").string();
+  Store live(t.file(), {}, "snap pass");  // stays open while the copy is made
+  snapshot_encrypted(t.file(), "snap pass", dest);
+  CHECK(fs::exists(dest));
+  CHECK(!fs::exists(dest + "-wal"));
+  CHECK(inspect_db_file(dest) == DbFile::Encrypted);
+  CHECK(slurp(dest).find(kSecret) == std::string::npos);
+  const auto perms = fs::status(dest).permissions();
+  CHECK((perms & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+  {
+    Store copy(dest, {}, "snap pass");
+    CHECK(copy.get_project(pid).has_value());
+    CHECK(!search(copy, pid, "backed up").empty());
+  }
+  auto ok = check_database(dest, "snap pass");
+  CHECK(ok.ok && ok.schema > 0 && ok.problem.empty());
+  CHECK(check_database(dest, "other").problem == "locked");
+  CHECK(check_database(t.file() + ".none", "x").problem == "damaged");
+  // A plain file is not a backup.
+  { std::ofstream(t.dir / "junk") << "not a database at all, just text here"; }
+  CHECK(!check_database((t.dir / "junk").string(), "x").ok);
+  // A damaged copy is caught.
+  { std::string b = slurp(dest); b[b.size() / 2] ^= 0x55; b[b.size() / 2 + 1] ^= 0x55; std::ofstream o(dest, std::ios::binary | std::ios::trunc); o.write(b.data(), static_cast<std::streamsize>(b.size())); }
+  CHECK(!check_database(dest, "snap pass").ok);
+  // A wrong passphrase can't snapshot.
+  CHECK_THROWS(DbLocked, snapshot_encrypted(t.file(), "wrong", (t.dir / "x.db").string()));
+  CHECK(!fs::exists(t.dir / "x.db"));
+}
+
 }  // namespace
 
 void test_crypt() {
+  test_snapshot_and_check();
   test_new_encrypted_database();
   test_encrypt_existing();
   test_change_passphrase();

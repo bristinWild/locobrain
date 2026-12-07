@@ -268,4 +268,32 @@ class Locobrain
     // Forgets the passphrase and closes the database: the unlock screen
     // returns. Refused while an answer is running.
     SLOT(QString lockNow())
+
+    // ── Backup to Logos Storage (2.6) ─────────────────────────────────────────
+    // Needs encryption on (2.4): the file stored is the encrypted database, so
+    // Storage only ever holds ciphertext. Nothing is announced or served to
+    // peers (advertise=false): a backup is restorable on this device's Storage
+    // node only. LocoBrain uses Storage only if its node is already running; it
+    // never starts or configures one.
+    //   {"state": "checking" | "unavailable" | "stopped" | "ready",
+    //    "busy", "phase" ("" | "snapshot" | "uploading" | "publishing" |
+    //    "downloading" | "restoring"), "bytes", "total", "error",
+    //    "last": {"cid", "at", "bytes"} | null, "count", "auto" (bool),
+    //    "encrypted" (bool),
+    //    "result": {"kind": "backup" | "restore", "ok", "message", "auto", "seq"} | null}
+    // unavailable: Storage's module doesn't answer; stopped: it answers but no
+    // node is running.
+    PROP(QString backupJson="" READONLY)
+
+    // Asks Storage whether its node is running: {"ok": true}.
+    SLOT(QString checkBackup())
+    // Copies the database, uploads it, keeps the newest 3. {"ok": true} once
+    // started; the outcome is backupJson.result.
+    SLOT(QString backupNow())
+    // Replaces this database with the newest backup. `passphrase` is the one
+    // the backup was made under. The database being replaced is kept as
+    // locobrain.sqlite3.before-restore.
+    SLOT(QString restoreBackup(QString passphrase))
+    // A nightly backup when something changed (needs a ready node).
+    SLOT(QString setBackupAuto(bool on))
 }

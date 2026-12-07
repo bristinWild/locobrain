@@ -1,5 +1,6 @@
 #include "locobrain_backend.h"
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <optional>
@@ -15,9 +16,11 @@
 #include <QJsonObject>
 #include <QMetaObject>
 
+#include "backup.h"
 #include "data_location.h"
 #include "gateway.h"
 #include "logos_gateway_transport.h"
+#include "logos_storage_transport.h"
 #include "locobrain_core/crypt.h"
 #include "locobrain_core/facts.h"
 #include "locobrain_core/importer.h"
@@ -197,6 +200,7 @@ LocobrainBackend::~LocobrainBackend() {
   stopImport();
   stopEmbedder();
   stopLearner();
+  if (backup_) backup_->cancel();
   if (gateway_ && gateway_->busy()) gateway_->stop();   // saved as "stopped"
   gateway_.reset();
   transport_.reset();
@@ -246,8 +250,10 @@ void LocobrainBackend::openStore(const QString& dir) {
     setDefaultModel(q(store_->get_setting(kDefaultModelKey).value_or("")));
     const QString theme = q(store_->get_setting(kThemeKey).value_or("light"));
     setTheme(validTheme(theme) ? theme : QStringLiteral("light"));
+    backupAuto_ = store_->get_setting("backup_auto").value_or("0") == "1";
     setReady(true);
     setStatus(QStringLiteral("Ready"));
+    publishBackup();
   } catch (const locobrain_core::DbLocked&) {
     store_.reset();
     wipeKey();
@@ -273,6 +279,7 @@ void LocobrainBackend::onContextReady() {
   auto* transport = new LogosGatewayTransport(this);
   startGateway(transport);
   transport_.reset(transport);
+  startBackup(new LogosStorageTransport(this));
   // AI Gateway's events reach us on the host's thread; handle them on ours.
   subscribeGatewayEvents(
       *this,
@@ -285,7 +292,7 @@ void LocobrainBackend::onContextReady() {
   std::cerr << "[locobrain] started (" << locobrain_core::engine_name() << ")" << std::endl;
 }
 
-void LocobrainBackend::startForTests(GatewayTransport* transport, const QString& dir) {
+void LocobrainBackend::startForTests(GatewayTransport* transport, const QString& dir, StorageTransport* storage) {
   openStore(dir);
   if (store_) {
     startEmbedder();
@@ -293,6 +300,7 @@ void LocobrainBackend::startForTests(GatewayTransport* transport, const QString&
   }
   autoTimer_.start(autoRefreshMs);
   startGateway(transport);
+  startBackup(storage);
 }
 
 void LocobrainBackend::startGateway(GatewayTransport* transport) {
@@ -353,6 +361,7 @@ QString LocobrainBackend::unlock(QString passphrase) {
     return fail(locked() ? QStringLiteral("That passphrase doesn't work.")
                          : QStringLiteral("Couldn't open the database."));
   }
+  if (backup_) backup_->check();
   return ok();
 }
 
@@ -362,6 +371,8 @@ QString LocobrainBackend::enableEncryption(QString passphrase) {
   if (const auto bad = passphraseProblem(passphrase); !bad.isEmpty()) return fail(bad);
   if (answerBusy() || importRunning_)
     return fail(QStringLiteral("Wait for the running answer or import to finish, then try again."));
+  if (backup_ && (backup_->busy() || !backupPhase_.isEmpty()))
+    return fail(QStringLiteral("A backup is running. Wait for it to finish."));
   closeStore();
   QString error;
   try {
@@ -375,6 +386,7 @@ QString LocobrainBackend::enableEncryption(QString passphrase) {
   reopenStore();
   if (!error.isEmpty()) return fail(error);
   if (!store_) return fail(QStringLiteral("Your data was encrypted but couldn't be reopened. Restart LocoBrain."));
+  publishBackup();
   return ok();
 }
 
@@ -385,6 +397,8 @@ QString LocobrainBackend::changePassphrase(QString current, QString next) {
   if (const auto bad = passphraseProblem(next); !bad.isEmpty()) return fail(bad);
   if (answerBusy() || importRunning_)
     return fail(QStringLiteral("Wait for the running answer or import to finish, then try again."));
+  if (backup_ && (backup_->busy() || !backupPhase_.isEmpty()))
+    return fail(QStringLiteral("A backup is running. Wait for it to finish."));
   closeStore();
   QString error;
   try {
@@ -405,6 +419,8 @@ QString LocobrainBackend::lockNow() {
   if (!encrypted()) return fail(QStringLiteral("Turn on encryption first."));
   if (!store_) return ok();
   if (answerBusy()) return fail(QStringLiteral("Stop the running answer first."));
+  if (backup_ && (backup_->busy() || !backupPhase_.isEmpty()))
+    return fail(QStringLiteral("A backup is running. Wait for it to finish."));
   closeStore();
   wipeKey();
   setLocked(true);
@@ -414,7 +430,204 @@ QString LocobrainBackend::lockNow() {
   setImportJson(QString());
   setLearnJson(QString());
   std::cerr << "[locobrain] locked" << std::endl;
+  publishBackup();
   return ok();
+}
+
+// ── Backup to Logos Storage (2.6) ─────────────────────────────────────────────
+
+void LocobrainBackend::startBackup(StorageTransport* transport) {
+  if (!transport) return;
+  storageTransport_.reset(transport);
+  backup_ = std::make_unique<Backup>(transport, this);
+  backup_->setFolder(dir_);
+  QObject::connect(backup_.get(), &Backup::statusChanged, this, [this](const QJsonObject&) { publishBackup(); });
+  QObject::connect(&backupTimer_, &QTimer::timeout, this, [this] { backupTick(true); });
+  backupTimer_.start(backupEveryMs);
+  backup_->check();
+  publishBackup();
+}
+
+void LocobrainBackend::publishBackup() {
+  QJsonObject o = backup_ ? backup_->status()
+                          : QJsonObject{{QStringLiteral("state"), QStringLiteral("unavailable")},
+                                        {QStringLiteral("busy"), false}, {QStringLiteral("phase"), QString()},
+                                        {QStringLiteral("count"), 0}, {QStringLiteral("last"), QJsonValue(QJsonValue::Null)}};
+  if (!backupPhase_.isEmpty()) {
+    o.insert(QStringLiteral("busy"), true);
+    o.insert(QStringLiteral("phase"), backupPhase_);
+  }
+  o.insert(QStringLiteral("auto"), backupAuto_);
+  o.insert(QStringLiteral("encrypted"), encrypted());
+  o.insert(QStringLiteral("result"), backupResult_.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(backupResult_));
+  setBackupJson(toJson(o));
+}
+
+void LocobrainBackend::backupResult(const QString& kind, bool okay, const QString& message, bool automatic) {
+  backupResult_ = QJsonObject{{QStringLiteral("kind"), kind}, {QStringLiteral("ok"), okay},
+                              {QStringLiteral("message"), message}, {QStringLiteral("auto"), automatic},
+                              {QStringLiteral("seq"), static_cast<double>(++backupSeq_)}};
+  std::cerr << "[locobrain] " << s(kind) << (okay ? " done" : " failed") << (automatic ? " (automatic)" : "") << std::endl;
+  publishBackup();
+}
+
+QString LocobrainBackend::checkBackup() {
+  if (!backup_) return fail(QStringLiteral("Backup isn't available here."));
+  backup_->check();
+  return ok();
+}
+
+void LocobrainBackend::backupTick(bool) {
+  if (!backup_ || backup_->busy() || !backupPhase_.isEmpty()) return;
+  backup_->check();   // keeps "Storage is running" current
+  if (!backupAuto_ || !store_ || !encrypted() || dbKey_.empty()) return;
+  const QJsonObject st = backup_->status();
+  if (st.value(QStringLiteral("state")).toString() != QLatin1String("ready")) return;
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (st.value(QStringLiteral("last")).isObject()) {
+    const qint64 lastAt = static_cast<qint64>(st.value(QStringLiteral("last")).toObject().value(QStringLiteral("at")).toDouble());
+    if (now - lastAt < backupMinGapMs) return;
+    // Only when something changed since.
+    qint64 changed = QFileInfo(dataPath_).lastModified().toMSecsSinceEpoch();
+    const QFileInfo wal(dataPath_ + QStringLiteral("-wal"));
+    if (wal.exists()) changed = std::max<qint64>(changed, wal.lastModified().toMSecsSinceEpoch());
+    if (changed <= lastAt) return;
+  }
+  runBackup(true);
+}
+
+QString LocobrainBackend::backupNow() { return runBackup(false); }
+
+QString LocobrainBackend::runBackup(bool automatic) {
+  if (!backup_) return fail(QStringLiteral("Backup isn't available here."));
+  if (!store_) return fail(QStringLiteral("Storage isn't ready yet"));
+  if (!encrypted() || dbKey_.empty())
+    return fail(QStringLiteral("Turn on encryption first. A backup is the encrypted file."));
+  if (backup_->busy() || !backupPhase_.isEmpty()) return fail(QStringLiteral("A backup step is already running."));
+  if (backup_->status().value(QStringLiteral("state")).toString() != QLatin1String("ready"))
+    return fail(QStringLiteral("Logos Storage isn't running. Start it, then check again."));
+
+  const QString tmp = QDir(dir_).filePath(QStringLiteral("backup-tmp"));
+  QDir().mkpath(tmp);
+  QFile::setPermissions(tmp, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+  const QString file = QDir(tmp).filePath(QStringLiteral("snapshot.db"));
+  backupPhase_ = QStringLiteral("snapshot");
+  publishBackup();
+  try {
+    locobrain_core::snapshot_encrypted(dataPath_.toStdString(), dbKey_, file.toStdString());
+  } catch (const std::exception& e) {
+    std::cerr << "[locobrain] backup snapshot failed: " << e.what() << std::endl;
+    backupPhase_.clear();
+    backupResult(QStringLiteral("backup"), false, QStringLiteral("Couldn't copy your data."), automatic);
+    return fail(QStringLiteral("Couldn't copy your data."));
+  }
+  backupPhase_.clear();
+  const qint64 size = QFileInfo(file).size();
+  backup_->upload(file, size, [this, file, automatic](bool okay, const QString&, const QString& error) {
+    QFile::remove(file);
+    backupResult(QStringLiteral("backup"), okay, okay ? QStringLiteral("Backed up to Logos Storage.") : error, automatic);
+  });
+  return ok();
+}
+
+QString LocobrainBackend::restoreBackup(QString passphrase) {
+  if (!backup_) return fail(QStringLiteral("Backup isn't available here."));
+  if (!store_) return fail(QStringLiteral("Storage isn't ready yet"));
+  if (passphrase.isEmpty()) return fail(QStringLiteral("Type the passphrase the backup was made with."));
+  if (answerBusy() || importRunning_)
+    return fail(QStringLiteral("Wait for the running answer or import to finish, then try again."));
+  if (backup_->busy() || !backupPhase_.isEmpty()) return fail(QStringLiteral("A backup step is already running."));
+  if (backup_->status().value(QStringLiteral("state")).toString() != QLatin1String("ready"))
+    return fail(QStringLiteral("Logos Storage isn't running. Start it, then check again."));
+  const QJsonArray hist = backup_->history();
+  if (hist.isEmpty()) return fail(QStringLiteral("There is no backup to restore yet."));
+  const QString cid = hist.at(0).toObject().value(QStringLiteral("cid")).toString();
+
+  const QString tmp = QDir(dir_).filePath(QStringLiteral("backup-tmp"));
+  QDir().mkpath(tmp);
+  QFile::setPermissions(tmp, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+  const QString file = QDir(tmp).filePath(QStringLiteral("restore.db"));
+  QFile::remove(file);
+  const std::string pass = passphrase.toStdString();
+  backup_->download(cid, file, [this, file, pass](bool okay, const QString& error) {
+    if (!okay) {
+      QFile::remove(file);
+      backupResult(QStringLiteral("restore"), false, error, false);
+      return;
+    }
+    finishRestore(file, pass);
+  });
+  return ok();
+}
+
+void LocobrainBackend::finishRestore(const QString& file, const std::string& pass) {
+  auto fail_restore = [this, &file](const QString& message) {
+    QFile::remove(file);
+    backupPhase_.clear();
+    backupResult(QStringLiteral("restore"), false, message, false);
+  };
+  backupPhase_ = QStringLiteral("restoring");
+  publishBackup();
+  const auto chk = locobrain_core::check_database(file.toStdString(), pass);
+  if (!chk.ok) {
+    fail_restore(chk.problem == "locked"  ? QStringLiteral("That passphrase doesn't open this backup.")
+                 : chk.problem == "newer" ? QStringLiteral("This backup is from a newer LocoBrain. Update LocoBrain first.")
+                                          : QStringLiteral("The backup is damaged."));
+    return;
+  }
+  if (!store_ || answerBusy() || importRunning_) {
+    fail_restore(QStringLiteral("Finish the running answer or import, then try again."));
+    return;
+  }
+  const std::string oldKey = dbKey_;
+  closeStore();
+  const QString before = dataPath_ + QStringLiteral(".before-restore");
+  if (QFile::exists(before)) locobrain_core::wipe_file(before.toStdString());
+  const bool hadOld = QFile::exists(dataPath_);
+  if (hadOld && !QFile::rename(dataPath_, before)) {
+    reopenStore();
+    fail_restore(QStringLiteral("Couldn't move your current data aside. Nothing was changed."));
+    return;
+  }
+  QFile::remove(dataPath_ + QStringLiteral("-wal"));
+  QFile::remove(dataPath_ + QStringLiteral("-shm"));
+  if (!QFile::rename(file, dataPath_)) {
+    if (hadOld) QFile::rename(before, dataPath_);
+    reopenStore();
+    fail_restore(QStringLiteral("Couldn't put the backup in place. Nothing was changed."));
+    return;
+  }
+  dbKey_ = pass;
+  reopenStore();
+  if (!store_) {
+    // Put the previous data back.
+    QFile::remove(dataPath_);
+    QFile::remove(dataPath_ + QStringLiteral("-wal"));
+    QFile::remove(dataPath_ + QStringLiteral("-shm"));
+    if (hadOld) QFile::rename(before, dataPath_);
+    dbKey_ = oldKey;
+    reopenStore();
+    backupPhase_.clear();
+    backupResult(QStringLiteral("restore"), false,
+                 QStringLiteral("Couldn't open the restored data. Your previous data is back."), false);
+    return;
+  }
+  setStreamJson(QString());
+  setImportJson(QString());
+  setLearnJson(QString());
+  backupPhase_.clear();
+  backupResult(QStringLiteral("restore"), true,
+               QStringLiteral("Restored. Your previous data is kept as locobrain.sqlite3.before-restore."), false);
+  if (backup_) backup_->check();
+}
+
+QString LocobrainBackend::setBackupAuto(bool on) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    store_->set_setting("backup_auto", on ? "1" : "0");
+    backupAuto_ = on;
+    publishBackup();
+    return ok();
+  });
 }
 
 LogosShutdown LocobrainBackend::aboutToUnload() {
@@ -423,6 +636,7 @@ LogosShutdown LocobrainBackend::aboutToUnload() {
   stopEmbedder();
   stopLearner();
   cancelSearch();
+  if (backup_) backup_->cancel();
   if (gateway_ && gateway_->busy()) {
     std::cerr << "[locobrain] closing: stopping the answer being written" << std::endl;
     gateway_->stop();

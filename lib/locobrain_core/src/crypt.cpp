@@ -9,7 +9,11 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <chrono>
+#include <thread>
+
 #include "locobrain_core/db.h"
+#include "locobrain_core/migrations.h"
 #include "locobrain_core/sqlite.h"
 
 namespace locobrain_core {
@@ -153,6 +157,75 @@ void change_passphrase(const std::string& path, const std::string& old_passphras
   if (sqlite3_rekey(db.handle(), new_passphrase.data(), static_cast<int>(new_passphrase.size())) != SQLITE_OK)
     throw DbError("change passphrase failed");
   db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+}
+
+void snapshot_encrypted(const std::string& path, const std::string& passphrase, const std::string& dest) {
+  if (passphrase.empty()) throw DbError("passphrase is empty");
+  remove_quiet(dest);
+  remove_sidecars(dest);
+  Db src(path, passphrase);
+  sqlite3* out = nullptr;
+  if (sqlite3_open_v2(dest.c_str(), &out, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK) {
+    if (out) sqlite3_close(out);
+    throw DbError("snapshot: cannot create the copy");
+  }
+  auto fail_with = [&](const char* what) {
+    sqlite3_close(out);
+    remove_quiet(dest);
+    remove_sidecars(dest);
+    throw DbError(what);
+  };
+  if (sqlite3_key(out, passphrase.data(), static_cast<int>(passphrase.size())) != SQLITE_OK) fail_with("snapshot: key");
+  sqlite3_backup* b = sqlite3_backup_init(out, "main", src.handle(), "main");
+  if (!b) fail_with("snapshot: cannot start");
+  int rc = SQLITE_OK;
+  for (int tries = 0; tries < 100; ++tries) {
+    rc = sqlite3_backup_step(b, -1);
+    if (rc != SQLITE_BUSY && rc != SQLITE_LOCKED) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  sqlite3_backup_finish(b);
+  if (rc != SQLITE_DONE) fail_with("snapshot: copy failed");
+  // One file, not WAL: what is uploaded is exactly this file.
+  sqlite3_exec(out, "PRAGMA journal_mode = DELETE;", nullptr, nullptr, nullptr);
+  sqlite3_close(out);
+  remove_sidecars(dest);
+  std::error_code pec;
+  fs::permissions(dest, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, pec);
+  if (check_database(dest, passphrase).ok == false) {
+    remove_quiet(dest);
+    throw DbError("snapshot: the copy failed its check");
+  }
+}
+
+DbCheck check_database(const std::string& path, const std::string& passphrase) {
+  DbCheck r;
+  if (inspect_db_file(path) != DbFile::Encrypted) {
+    r.problem = "damaged";
+    return r;
+  }
+  try {
+    // A read-only open of a copy would leave no -wal; a normal open then closing is fine too.
+    Db db(path, passphrase);
+    {
+      auto ic = db.prepare("PRAGMA integrity_check");
+      if (!ic.step() || ic.text(0) != "ok") {
+        r.problem = "damaged";
+        return r;
+      }
+    }
+    r.schema = current_schema_version(db);
+    if (r.schema > latest_schema_version()) {
+      r.problem = "newer";
+      return r;
+    }
+    r.ok = true;
+  } catch (const DbLocked&) {
+    r.problem = "locked";
+  } catch (const std::exception&) {
+    r.problem = "damaged";
+  }
+  return r;
 }
 
 }  // namespace locobrain_core

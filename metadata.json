@@ -1,7 +1,7 @@
 {
   "name": "locobrain",
   "display_name": "LocoBrain",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "ui_qml",
   "interface": "universal",
   "category": "productivity",
@@ -11,11 +11,15 @@
   "icon": "icons/icon.png",
   "view": "qml/Main.qml",
   "dependencies": [
-    "ai_gateway_core"
+    "ai_gateway_core",
+    "storage_module"
   ],
   "dependency_overrides": {
     "ai_gateway_core": {
       "file": "contracts/ai_gateway_core.lidl"
+    },
+    "storage_module": {
+      "file": "contracts/storage_module.lidl"
     }
   },
   "codegen": {

@@ -251,6 +251,11 @@ Rectangle {
                         store: page.store; theme: page.theme
                     }
 
+                    BackupCard {
+                        Layout.fillWidth: true
+                        store: page.store; theme: page.theme
+                    }
+
                     // Your data
                     Rectangle {
                         Layout.fillWidth: true
@@ -275,7 +280,7 @@ Rectangle {
                                     Accessible.name: "Data location"
                                 }
                             }
-                            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Backup to Logos Storage and sync between your devices arrive in a later version."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
+                            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Sync between your devices arrives in a later version."; color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12 }
                         }
                     }
 

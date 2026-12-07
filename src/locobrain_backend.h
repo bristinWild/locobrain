@@ -23,6 +23,8 @@ class Store;
 }
 class Gateway;
 class GatewayTransport;
+class StorageTransport;
+class Backup;
 
 /*
  * LocobrainBackend: LocoBrain's C++ side in Basecamp.
@@ -78,6 +80,10 @@ public:
   QString enableEncryption(QString passphrase) override;
   QString changePassphrase(QString current, QString next) override;
   QString lockNow() override;
+  QString checkBackup() override;
+  QString backupNow() override;
+  QString restoreBackup(QString passphrase) override;
+  QString setBackupAuto(bool on) override;
   QString checkEmbeddings() override;
   QString projectOpened(QString projectId) override;
   QString listFacts(QString projectId) override;
@@ -103,7 +109,11 @@ public:
   std::string embeddingModel();
 
   // Tests only: run without the Logos host, on a fake AI Gateway, in `dir`.
-  void startForTests(GatewayTransport* transport, const QString& dir);
+  void startForTests(GatewayTransport* transport, const QString& dir, StorageTransport* storage = nullptr);
+  // Tests only: runs the nightly check now.
+  void backupTick() { backupTick(false); }
+  int backupEveryMs = 15 * 60 * 1000;     // how often the nightly check runs
+  qint64 backupMinGapMs = 24LL * 3600 * 1000;
 
 protected:
   // Fired once the host has wired the module: opens (and if needed moves)
@@ -116,6 +126,12 @@ private:
   void openStore(const QString& dir);
   // 2.4: closes the database and stops everything that holds a connection.
   void closeStore();
+  void startBackup(StorageTransport* transport);
+  void publishBackup();
+  void backupTick(bool);
+  QString runBackup(bool automatic);
+  void finishRestore(const QString& file, const std::string& passphrase);
+  void backupResult(const QString& kind, bool ok, const QString& message, bool automatic);
   void wipeKey();
   // Opens it again (with dbKey_) and restarts the workers.
   void reopenStore();
@@ -199,6 +215,14 @@ private:
   bool importAuto_ = false;
   quint64 importSeq_ = 0;         // results of a cancelled import are ignored
   QTimer autoTimer_;
+  // Backup to Logos Storage (2.6)
+  std::unique_ptr<StorageTransport> storageTransport_;
+  std::unique_ptr<Backup> backup_;
+  QTimer backupTimer_;
+  QJsonObject backupResult_;
+  QString backupPhase_;           // "snapshot" | "restoring" while the backend itself works
+  quint64 backupSeq_ = 0;
+  bool backupAuto_ = false;
   QStringList autoQueue_;         // folder source ids waiting for a quiet refresh
   QHash<QString, qint64> openedAt_;
   // The embedder

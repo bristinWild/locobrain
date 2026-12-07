@@ -208,6 +208,26 @@ QtObject {
         page = "home"
     }
 
+    // ── Backup to Logos Storage (2.6) ────────────────────────────────────────
+    readonly property var backup: parse(backend ? backend.backupJson : "") || ({ state: "checking" })
+    property double lastBackupSeq: 0
+    onBackupChanged: {
+        var r = backup.result
+        if (!r || !r.seq || r.seq <= lastBackupSeq) return
+        lastBackupSeq = r.seq
+        if (r.kind === "restore" && r.ok) projectsReset()
+        // Automatic backups stay quiet unless they fail.
+        if (r.ok && r.auto) return
+        notice(String(r.message || (r.ok ? "Done" : "Something went wrong")), !r.ok)
+    }
+    function checkBackup() { if (ready) quiet(backend.checkBackup()) }
+    function backupNow() { call(backend.backupNow(), function () {}) }
+    // done(ok, errorText): ok only means the restore started; the outcome arrives as a notice.
+    function restoreBackup(pass, done) {
+        call(backend.restoreBackup(pass), function () { done(true, "") }, function (err) { done(false, err) })
+    }
+    function setBackupAuto(on) { quiet(backend.setBackupAuto(on)) }
+
     // ── Projects ─────────────────────────────────────────────────────────────
     function openProject(id) {
         leaveChat()
