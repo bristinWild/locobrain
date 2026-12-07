@@ -78,6 +78,16 @@ Rectangle {
                 height: 38
                 radius: side.theme.radiusItem
                 color: selected ? side.theme.surface : (rowMouse.containsMouse ? side.theme.hover : "transparent")
+                Behavior on color { ColorAnimation { duration: 130 } }
+                Rectangle {
+                    visible: item.selected
+                    x: 0; width: 3; height: 18; radius: 1.5
+                    anchors.verticalCenter: parent.verticalCenter
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: side.theme.brandA }
+                        GradientStop { position: 1; color: side.theme.brandB }
+                    }
+                }
                 border.width: selected ? 1 : 0
                 border.color: side.theme.border
                 Accessible.role: Accessible.ListItem
@@ -88,7 +98,7 @@ Rectangle {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     spacing: 10
-                    Text { text: "▭"; color: side.theme.textSoft; font.pixelSize: 14 }
+                    Glyph { name: "folder"; color: side.theme.textSoft; size: 15 }
                     Text {
                         Layout.fillWidth: true
                         text: item.modelData.name
@@ -115,6 +125,7 @@ Rectangle {
                     height: 32
                     radius: side.theme.radiusItem
                     color: selected ? side.theme.surface : (chatMouse.containsMouse ? side.theme.hover : "transparent")
+                    Behavior on color { ColorAnimation { duration: 130 } }
                     border.width: selected ? 1 : 0
                     border.color: side.theme.border
                     Accessible.role: Accessible.ListItem
@@ -184,13 +195,14 @@ Rectangle {
             radius: side.theme.radiusItem
             readonly property bool selected: side.store.page === "settings"
             color: selected ? side.theme.surface : (setMouse.containsMouse ? side.theme.hover : "transparent")
+            Behavior on color { ColorAnimation { duration: 130 } }
             border.width: selected ? 1 : 0
             border.color: side.theme.border
             Accessible.role: Accessible.Button
             Accessible.name: "Settings"
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 10; spacing: 10
-                Text { text: "⚙"; color: side.theme.textSoft; font.pixelSize: 15 }
+                Glyph { name: "gear"; color: side.theme.textSoft; size: 16 }
                 Text { text: "Settings"; color: side.theme.text; font.family: side.theme.font; font.pixelSize: 14; Layout.fillWidth: true }
             }
             MouseArea { id: setMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; Accessible.role: Accessible.Button; Accessible.name: "Settings"; Accessible.onPressAction: side.store.page = "settings"; onClicked: side.store.page = "settings" }

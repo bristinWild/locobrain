@@ -132,7 +132,7 @@ Rectangle {
                     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                     anchors.leftMargin: 12; anchors.rightMargin: 10
                     spacing: 8
-                    Text { text: "★"; color: card.theme.accent; font.pixelSize: 12 }
+                    Glyph { name: "star"; color: card.theme.accent; size: 13 }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1

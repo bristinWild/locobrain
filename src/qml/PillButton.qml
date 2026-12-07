@@ -6,7 +6,7 @@ Rectangle {
     id: btn
     property string text: ""
     property string kind: "secondary"
-    property string icon: ""            // "plus", "stop", "send" or ""
+    property string icon: ""            // "plus", "stop", "send", "back" or ""
     property bool small: false
     property bool tiny: false           // the 28 px action buttons under an answer
     property var theme
@@ -17,6 +17,11 @@ Rectangle {
     implicitWidth: row.implicitWidth + (tiny ? 20 : small ? 24 : 32)
     radius: height / 2
     opacity: enabled ? 1 : 0.45
+    scale: mouse.pressed && enabled ? 0.97 : 1
+    Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+    Behavior on color { ColorAnimation { duration: 140 } }
+    Behavior on border.color { ColorAnimation { duration: 140 } }
+    Behavior on opacity { NumberAnimation { duration: 140 } }
     color: primary ? (mouse.containsMouse ? theme.primaryHover : theme.primary)
                    : (mouse.containsMouse && kind !== "ghost" ? theme.surfaceMuted : (kind === "ghost" ? "transparent" : theme.surface))
     border.width: primary || kind === "ghost" ? 0 : 1
@@ -40,19 +45,11 @@ Rectangle {
             color: btn.primary ? btn.theme.primaryText : btn.theme.text
             anchors.verticalCenter: parent.verticalCenter
         }
-        Text {
-            visible: btn.icon === "send"
-            text: "↑"
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-            color: btn.primary ? btn.theme.primaryText : btn.theme.text
-            anchors.verticalCenter: parent.verticalCenter
-        }
-        Text {
-            visible: btn.icon === "plus"
-            text: "+"
-            font.pixelSize: btn.small ? 15 : 17
-            font.weight: Font.DemiBold
+        Glyph {
+            visible: btn.icon === "send" || btn.icon === "plus" || btn.icon === "back"
+            name: btn.icon === "send" ? "arrowUp" : btn.icon === "back" ? "arrowLeft" : "plus"
+            size: btn.small ? 13 : 15
+            stroke: 1.8
             color: btn.primary ? btn.theme.primaryText : btn.theme.text
             anchors.verticalCenter: parent.verticalCenter
         }

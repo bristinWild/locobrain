@@ -166,10 +166,10 @@ Rectangle {
                     color: card.theme.textSecondary; font: searchField.font
                 }
             }
-            Text {
+            Glyph {
                 anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
-                text: searchField.text ? "✕" : "⏎"
-                color: card.theme.textSecondary; font.pixelSize: 12
+                name: searchField.text ? "close" : "enter"
+                color: card.theme.textSecondary; size: 14
                 Accessible.role: Accessible.Button
                 Accessible.name: searchField.text ? "Clear search" : "Search"
                 Accessible.onPressAction: { if (searchField.text) searchField.text = ""; else card.search() }
@@ -245,7 +245,7 @@ Rectangle {
                     Rectangle {
                         implicitWidth: 32; implicitHeight: 32; radius: 8
                         color: card.theme.tile
-                        Text { anchors.centerIn: parent; text: src.folder ? "▤" : "✎"; color: card.theme.textSoft; font.pixelSize: 14 }
+                        Glyph { anchors.centerIn: parent; name: src.folder ? "folder" : "pencil"; color: card.theme.textSoft; size: 16 }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true

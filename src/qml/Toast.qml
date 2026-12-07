@@ -20,6 +20,9 @@ Rectangle {
     implicitHeight: 36
     radius: 18
     color: theme.toast
+    transform: Translate { y: toast.message ? 0 : -10; Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } } }
+    border.width: 1
+    border.color: theme.dark ? "#2D2D3D" : "transparent"
 
     Row {
         id: row
@@ -29,7 +32,8 @@ Rectangle {
             width: 18; height: 18; radius: 9
             color: toast.isError ? toast.theme.danger : toast.theme.accent
             anchors.verticalCenter: parent.verticalCenter
-            Text { anchors.centerIn: parent; text: toast.isError ? "!" : "✓"; color: toast.theme.toastText; font.pixelSize: 11; font.bold: true }
+            Glyph { anchors.centerIn: parent; visible: !toast.isError; name: "check"; size: 11; stroke: 1.8; color: toast.theme.toastText }
+            Text { anchors.centerIn: parent; visible: toast.isError; text: "!"; color: toast.theme.toastText; font.pixelSize: 11; font.bold: true }
         }
         Text {
             text: toast.message

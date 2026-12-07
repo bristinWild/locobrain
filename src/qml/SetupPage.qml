@@ -48,9 +48,11 @@ Rectangle {
                 color: step.state_ === "done" ? page.theme.accent : step.state_ === "current" ? page.theme.text : "transparent"
                 border.width: step.state_ === "later" ? 1 : 0
                 border.color: page.theme.laterRing
+                Glyph { anchors.centerIn: parent; visible: step.state_ === "done"; name: "check"; size: 14; stroke: 2; color: page.theme.accentText }
                 Text {
                     anchors.centerIn: parent
-                    text: step.state_ === "done" ? "✓" : String(step.number)
+                    visible: step.state_ !== "done"
+                    text: String(step.number)
                     color: step.state_ === "later" ? page.theme.textSecondary : step.state_ === "done" ? page.theme.accentText : page.theme.primaryText
                     font.family: page.theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
                 }
@@ -267,7 +269,7 @@ Rectangle {
                     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                     anchors.leftMargin: 18; anchors.rightMargin: 18
                     spacing: 12
-                    Text { text: "🔒"; font.pixelSize: 14; Layout.alignment: Qt.AlignTop }
+                    Rectangle { width: 9; height: 9; radius: 4.5; color: page.theme.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
                     Text {
                         id: note
                         Layout.fillWidth: true

@@ -180,14 +180,15 @@ Item {
                         Accessible.role: Accessible.Button
                         Accessible.name: chip.modelData.kind === "fact" ? "Remembered: " + chip.modelData.text : "Source " + chip.modelData.n + ": " + chip.modelData.label
                         Accessible.onPressAction: msg.citationRequested(chip.modelData)
+                        Glyph { visible: chip.modelData.kind === "fact"; name: "star"; size: 11; color: msg.theme.accent; x: 11; anchors.verticalCenter: parent.verticalCenter }
                         Text {
                             id: chipText
                             anchors.verticalCenter: parent.verticalCenter
-                            x: 11
-                            width: parent.width - 22
+                            x: chip.modelData.kind === "fact" ? 27 : 11
+                            width: parent.width - x - 11
                             elide: Text.ElideMiddle
                             textFormat: Text.PlainText
-                            text: chip.modelData.kind === "fact" ? "★ " + chip.modelData.text
+                            text: chip.modelData.kind === "fact" ? chip.modelData.text
                                                                  : "[" + chip.modelData.n + "] " + chip.modelData.label
                             color: msg.theme.textSoft; font.family: msg.theme.font; font.pixelSize: 12
                         }

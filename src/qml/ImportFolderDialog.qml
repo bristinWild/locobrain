@@ -57,6 +57,11 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     Overlay.modal: Rectangle { color: dlg.theme.scrim }
     background: Rectangle { radius: dlg.theme.radiusCard; color: dlg.theme.surface; border.color: dlg.theme.border }
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 150 }
+        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: 190; easing.type: Easing.OutCubic }
+    }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 110 } }
 
     contentItem: ColumnLayout {
         spacing: 12
@@ -121,7 +126,9 @@ Popup {
                         anchors.fill: parent
                         radius: 8
                         color: upMouse.containsMouse ? dlg.theme.hover : "transparent"
-                        Text { anchors.verticalCenter: parent.verticalCenter; x: 12; text: "↑  Up one level"; color: dlg.theme.textSoft; font.family: dlg.theme.font; font.pixelSize: 13 }
+                        Row { anchors.verticalCenter: parent.verticalCenter; x: 12; spacing: 8
+                            Glyph { name: "arrowUp"; size: 13; color: dlg.theme.textSoft; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "Up one level"; color: dlg.theme.textSoft; font.family: dlg.theme.font; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
                         Accessible.role: Accessible.Button
                         Accessible.name: "Up one level"
                         Accessible.onPressAction: dlg.go(dlg.parentPath)
@@ -143,7 +150,7 @@ Popup {
                         anchors.verticalCenter: parent.verticalCenter
                         x: 12
                         spacing: 10
-                        Text { text: "▸"; color: dlg.theme.textSecondary; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                        Glyph { name: "chevronRight"; color: dlg.theme.textSecondary; size: 11; anchors.verticalCenter: parent.verticalCenter }
                         Text {
                             width: list.width - 60
                             text: row.modelData.name

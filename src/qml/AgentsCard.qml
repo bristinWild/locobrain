@@ -69,12 +69,7 @@ Rectangle {
                 RowLayout {
                     spacing: 8
                     Text { text: "Agents"; color: card.theme.text; font.family: card.theme.font; font.pixelSize: 15; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading }
-                    Rectangle {
-                        implicitWidth: pill.implicitWidth + 16; implicitHeight: 22; radius: 11
-                        color: card.connectable ? card.theme.accentSoft : card.theme.surfaceMuted
-                        Text { id: pill; anchors.centerIn: parent; text: card.connectable ? "Connectable" : "Private"
-                            color: card.connectable ? card.theme.accent : card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 11; font.weight: Font.Medium }
-                    }
+                    StatusPill { theme: card.theme; small: true; tone: card.connectable ? "open" : "private"; text: card.connectable ? "Connectable" : "Private" }
                 }
                 Text {
                     Layout.fillWidth: true; wrapMode: Text.Wrap

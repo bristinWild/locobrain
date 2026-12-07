@@ -55,12 +55,14 @@ Item {
             Layout.fillHeight: true
 
             WelcomePage {
+                id: welcomePage
                 anchors.fill: parent
                 visible: appStore.page === "home" || (appStore.page === "project" && !appStore.currentProject)
                 store: appStore; theme: appTheme
                 onNewProjectRequested: newProjectDialog.openWith("")
             }
             ProjectPage {
+                id: projectPage
                 anchors.fill: parent
                 visible: appStore.page === "project" && !!appStore.currentProject
                 store: appStore; theme: appTheme
@@ -78,6 +80,7 @@ Item {
                 onCopyRequested: function (text, message) { root.copyText(text, message) }
             }
             ChatPage {
+                id: chatPage
                 anchors.fill: parent
                 visible: appStore.page === "chat" && !!appStore.conversation
                 store: appStore; theme: appTheme
@@ -90,23 +93,33 @@ Item {
                 onRememberRequested: function (text) { factDialog.openFor("", text) }
             }
             MapPage {
+                id: mapPage
                 anchors.fill: parent
                 visible: appStore.page === "map"
                 store: appStore; theme: appTheme
                 onPassageRequested: function (passage) { passageDialog.show(passage) }
             }
             SetupPage {
+                id: setupPage
                 anchors.fill: parent
                 visible: appStore.page === "setup"
                 store: appStore; theme: appTheme
                 onCopyRequested: function (text) { root.copyText(text) }
             }
             SettingsPage {
+                id: settingsPage
                 anchors.fill: parent
                 visible: appStore.page === "settings"
                 store: appStore; theme: appTheme
                 onCopyRequested: function (text) { root.copyText(text) }
             }
+
+            PageFade { target: welcomePage }
+            PageFade { target: projectPage }
+            PageFade { target: chatPage }
+            PageFade { target: mapPage }
+            PageFade { target: setupPage }
+            PageFade { target: settingsPage }
 
             Toast {
                 id: toast

@@ -79,13 +79,7 @@ Rectangle {
                     Accessible.role: Accessible.Heading
                 }
             }
-            Rectangle {
-                implicitHeight: 36; implicitWidth: privRow.implicitWidth + 28; radius: 18
-                color: "transparent"; border.color: page.theme.borderControl
-                Row { id: privRow; anchors.centerIn: parent; spacing: 6
-                    Text { text: "🔒"; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "Private"; color: page.theme.textSoft; font.family: page.theme.font; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
-            }
+            StatusPill { theme: page.theme; tone: page.store.connectable ? "open" : "private"; text: page.store.connectable ? "Connectable" : "Private" }
             ModelPicker {
                 Layout.preferredWidth: 190
                 implicitHeight: 36

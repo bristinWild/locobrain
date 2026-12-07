@@ -33,7 +33,7 @@ Rectangle {
             color: picker.theme.text
             elide: Text.ElideRight
         }
-        Text { text: "▾"; color: picker.theme.textSecondary; font.pixelSize: 12 }
+        Glyph { name: "chevronDown"; color: picker.theme.textSecondary; size: 12 }
     }
     MouseArea {
         id: mouse
@@ -67,7 +67,7 @@ Rectangle {
                             font.family: opt.modelData.id ? picker.theme.mono : picker.theme.font
                             font.pixelSize: 13; color: picker.theme.text; elide: Text.ElideRight
                         }
-                        Text { visible: opt.modelData.id === picker.current; text: "✓"; color: picker.theme.accent; font.pixelSize: 13 }
+                        Glyph { visible: opt.modelData.id === picker.current; name: "check"; color: picker.theme.accent; size: 14 }
                     }
                     Accessible.role: Accessible.MenuItem
                     Accessible.name: opt.modelData.id ? opt.modelData.id : opt.modelData.name

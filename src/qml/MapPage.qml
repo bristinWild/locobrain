@@ -203,7 +203,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: 24; Layout.rightMargin: 20; Layout.topMargin: 16; Layout.bottomMargin: 12
             spacing: 10
-            PillButton { theme: page.theme; small: true; text: "← " + (page.store.currentProject ? page.store.currentProject.name : "Back"); onClicked: page.store.closeMap() }
+            PillButton { theme: page.theme; small: true; icon: "back"; text: (page.store.currentProject ? page.store.currentProject.name : "Back"); onClicked: page.store.closeMap() }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0
@@ -465,11 +465,11 @@ Rectangle {
                         x: page.panX + modelData.x * page.zoom - width / 2
                         y: page.panY + modelData.y * page.zoom - height / 2
                         z: 3
-                        Text {
+                        Glyph {
                             anchors.centerIn: parent
-                            text: "★"
+                            name: "star"
                             color: fact.active ? page.green : page.amber
-                            font.pixelSize: parent.width
+                            size: parent.width
                         }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                         Accessible.role: Accessible.Button
@@ -560,9 +560,9 @@ Rectangle {
                                 text: sideCol.topic ? "Topic" : sideCol.doc ? (sideCol.doc.kind === "note" ? "Note" : "File") : "Remembered"
                                 color: page.theme.textSecondary; font.family: page.theme.font; font.pixelSize: 12
                             }
-                            Text {
-                                text: "✕"
-                                color: page.theme.textSecondary; font.pixelSize: 13
+                            Glyph {
+                                name: "close"
+                                color: page.theme.textSecondary; size: 14
                                 Accessible.role: Accessible.Button
                                 Accessible.name: "Close"
                                 Accessible.onPressAction: page.clearSelection()
