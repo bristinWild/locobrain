@@ -43,31 +43,71 @@ static const char kHelperScript[] = R"SH(#!/bin/sh
 # locobrain-mcp: lets an MCP agent (Claude Code and others) use a LocoBrain project's memory.
 # The agent starts this and speaks MCP on stdin/stdout; it is passed to LocoBrain over a Unix
 # socket only you can open, after showing the connection's token. No network port is used.
-#   locobrain-mcp --socket /path/mcp.sock --token lbk_... [--project name]
-# LocoBrain writes this file itself and rewrites it when it changes. Needs only sh, sed and nc.
-usage() { echo "usage: locobrain-mcp --socket PATH --token TOKEN [--project NAME]" >&2; }
-sock=""; token="${LOCOBRAIN_TOKEN:-}"; project=""
+#   locobrain-mcp --socket /path/mcp.sock [--project name]   (token in $LOCOBRAIN_TOKEN)
+#   locobrain-mcp --socket /path/mcp.sock --token-file FILE   (a file only you can read)
+# LocoBrain writes this file itself and rewrites it when it changes. Needs sh, sed, and one of:
+# nc with -U (OpenBSD netcat: macOS, Debian, Ubuntu), socat, or python3.
+usage() { echo "usage: locobrain-mcp --socket PATH [--token-file FILE | --token TOKEN] [--project NAME]  (or LOCOBRAIN_TOKEN=...)" >&2; }
+sock=""; token="${LOCOBRAIN_TOKEN:-}"; tokenfile=""; project=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --socket) sock="$2"; shift 2 ;;
     --token) token="$2"; shift 2 ;;
+    --token-file) tokenfile="$2"; shift 2 ;;
     --project) project="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "locobrain-mcp: unknown option $1" >&2; usage; exit 2 ;;
   esac
 done
+if [ -n "$tokenfile" ]; then
+  if [ ! -f "$tokenfile" ] || [ ! -r "$tokenfile" ]; then echo "locobrain-mcp: can't read the token file $tokenfile" >&2; exit 2; fi
+  case "$(ls -ln "$tokenfile" | cut -c5-10)" in
+    ------) ;;
+    *) echo "locobrain-mcp: the token file must be readable only by you (chmod 600 $tokenfile)" >&2; exit 2 ;;
+  esac
+  token=$(tr -d ' \t\r\n' < "$tokenfile")
+fi
 if [ -z "$sock" ] || [ -z "$token" ]; then usage; exit 2; fi
 if [ ! -S "$sock" ]; then
   echo "locobrain-mcp: can't reach LocoBrain. Open Basecamp, unlock LocoBrain, and make sure the project is Connectable." >&2
   exit 1
 fi
-if ! command -v nc >/dev/null 2>&1; then echo "locobrain-mcp: this needs the nc command (netcat)." >&2; exit 1; fi
+# How to reach a Unix socket: nc -U, else socat, else python3.
+via=""
+if command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q -- '-U'; then via=nc
+elif command -v socat >/dev/null 2>&1; then via=socat
+elif command -v python3 >/dev/null 2>&1; then via=python3
+else
+  echo "locobrain-mcp: this needs one of: nc with -U (OpenBSD netcat), socat, or python3." >&2
+  exit 1
+fi
+connect() {
+  case "$via" in
+    nc) exec nc -U "$sock" ;;
+    socat) exec socat - "UNIX-CONNECT:$sock" ;;
+    python3) exec python3 -c '
+import os, socket, sys, threading
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+def up():
+    while True:
+        b = os.read(0, 65536)
+        if not b: break
+        s.sendall(b)
+threading.Thread(target=up, daemon=True).start()
+while True:
+    b = s.recv(65536)
+    if not b: break
+    os.write(1, b)
+' "$sock" ;;
+  esac
+}
 esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 hello="{\"token\":\"$(esc "$token")\",\"quiet\":true"
 if [ -n "$project" ]; then hello="$hello,\"project\":\"$(esc "$project")\""; fi
 hello="$hello}"
-# nc stays on the socket after its input ends, so the agent's end of the pipe closing would
-# leave this running. Feed nc through a private fifo; when the agent closes stdin, give the
+token=""
+# The connection stays open after its input ends, so the agent's end of the pipe closing would
+# leave this running. Feed it through a private fifo; when the agent closes stdin, give the
 # last reply a moment to arrive, then stop.
 dir=$(mktemp -d "${TMPDIR:-/tmp}/locobrain-mcp.XXXXXX") || exit 1
 fifo="$dir/in"; mkfifo -m 600 "$fifo" || { rmdir "$dir"; exit 1; }
@@ -78,7 +118,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP PIPE
-nc -U "$sock" < "$fifo" &
+connect < "$fifo" &
 ncpid=$!
 # The agent's input, kept on fd 3 (a background job's stdin would be /dev/null).
 exec 3<&0

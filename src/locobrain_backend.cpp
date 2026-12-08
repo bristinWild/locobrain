@@ -1861,18 +1861,24 @@ QString LocobrainBackend::createConnection(QString projectId, QString label, QSt
     const QString sock = mcp_ && mcp_->running() ? mcp_->socketPath() : McpServer::defaultSocketPath();
     const QString token = q(made.token);
     const QString name = q(project->name);
-    const QString args = QStringLiteral("--socket %1 --token %2 --project %3").arg(shellQuote(sock), token, shellQuote(name));
+    // The token goes in the agent's environment, never on a command line: a
+    // command line is readable by every local user (ps) for as long as it runs.
+    const QString args = QStringLiteral("--socket %1 --project %2").arg(shellQuote(sock), shellQuote(name));
     QJsonObject cfg{{QStringLiteral("command"), helper},
-                    {QStringLiteral("args"), QJsonArray{QStringLiteral("--socket"), sock, QStringLiteral("--token"), token,
-                                                        QStringLiteral("--project"), name}}};
+                    {QStringLiteral("args"), QJsonArray{QStringLiteral("--socket"), sock, QStringLiteral("--project"), name}},
+                    {QStringLiteral("env"), QJsonObject{{QStringLiteral("LOCOBRAIN_TOKEN"), token}}}};
     const QString config = QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("mcpServers"),
         QJsonObject{{QStringLiteral("locobrain-") + slug(name), cfg}}}}).toJson(QJsonDocument::Indented));
+    const QString claude = QStringLiteral("claude mcp add locobrain-%1 -e LOCOBRAIN_TOKEN=%2 -- %3 %4")
+                               .arg(slug(name), token, shellQuote(helper), args);
+    // The same with the token hidden, for the screen; Copy uses the real one.
+    const QString masked = QString(claude).replace(token, token.left(8) + QStringLiteral("••••••••"));
     std::cerr << "[locobrain] agent connection made for project " << s(projectId) << " (" << s(access) << ")" << std::endl;
     return ok({{QStringLiteral("token"), token},
                {QStringLiteral("connection"), connectionJson(made.connection, store_->now())},
                {QStringLiteral("commands"),
-                QJsonObject{{QStringLiteral("claude"),
-                             QStringLiteral("claude mcp add locobrain-%1 -- %2 %3").arg(slug(name), shellQuote(helper), args)},
+                QJsonObject{{QStringLiteral("claude"), claude},
+                            {QStringLiteral("shown"), masked},
                             {QStringLiteral("config"), config},
                             {QStringLiteral("helper"), helper},
                             {QStringLiteral("socket"), sock}}}});

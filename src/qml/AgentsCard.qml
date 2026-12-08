@@ -136,13 +136,13 @@ Rectangle {
                     Text { text: "Connect it"; color: card.theme.text; font.family: card.theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: "Paste this into a terminal to add the project to Claude Code. It contains the connection's token, which is shown only now. Anyone who has it can use this connection until you revoke it."
+                        text: "Copy this command and run it in a terminal to add the project to Claude Code. The copy holds the connection's token, which you can copy only until you close this panel. Anyone who has it can use this connection until you revoke it."
                         color: card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 12
                     }
                     TextEdit {
                         Layout.fillWidth: true
                         readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
-                        text: card.created ? card.created.commands.claude : ""
+                        text: card.created ? (card.created.commands.shown || card.created.commands.claude) : ""
                         color: card.theme.text; font.family: card.theme.mono; font.pixelSize: 11
                         selectionColor: card.theme.selection; selectedTextColor: card.theme.text
                         Accessible.name: "Command to connect Claude Code"
