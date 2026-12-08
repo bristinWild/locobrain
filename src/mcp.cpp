@@ -17,7 +17,8 @@ namespace {
 
 constexpr int kMaxK = 10;
 constexpr int kDefaultK = 5;
-constexpr size_t kPassageBytes = 1500;
+constexpr size_t kPassageBytes = 2600;  // above the splitter's largest passage (2400): never cut
+constexpr size_t kTokensPerPassage = 700;  // recall's budget grows with k
 constexpr size_t kFactBytes = 400;
 const char* const kVersions[] = {"2025-06-18", "2025-03-26", "2024-11-05"};
 
@@ -54,10 +55,18 @@ QJsonArray toolList() {
   return {
       QJsonObject{{"name", "recall"},
                   {"description", "Search this project's memory (notes, files and remembered facts) for what bears on a question. "
-                                  "Returns remembered facts and the best matching passages, with where each came from."},
+                                  "Returns remembered facts and the passages that match, each with where it came from, how well it matches "
+                                  "(strong or partial) and a passage number for read_passage. Says so plainly when nothing matches."},
                   {"inputSchema", schema({{"query", QJsonObject{{"type", "string"}, {"description", "What to look for, as a question or keywords"}}},
                                           {"k", QJsonObject{{"type", "integer"}, {"description", "How many passages (1 to 10, default 5)"}}}},
                                          {"query"})},
+                  {"annotations", readOnly}},
+      QJsonObject{{"name", "read_passage"},
+                  {"description", "Read a passage recall returned, in full, with the passages just before and after it in the same "
+                                  "file or note. Use it when a passage is cut off or you need its context."},
+                  {"inputSchema", schema({{"passage", QJsonObject{{"type", "integer"}, {"description", "The passage number from recall"}}},
+                                          {"around", QJsonObject{{"type", "integer"}, {"description", "How many passages before and after (0 to 3, default 1)"}}}},
+                                         {"passage"})},
                   {"annotations", readOnly}},
       QJsonObject{{"name", "get_project_context"},
                   {"description", "A short overview of the project: its instructions, the facts remembered so far and what it holds."},
@@ -91,6 +100,25 @@ QString clipped(const std::string& text, size_t max) {
   std::string t = lc::clip_utf8(text, max);
   if (t.size() < text.size()) t += "…";
   return q(t);
+}
+
+// Cuts at the last paragraph or sentence end before `max`, never inside one,
+// and says how to read the rest.
+QString clippedPassage(const std::string& text, size_t max, int64_t id) {
+  if (text.size() <= max) return q(text);
+  std::string t = lc::clip_utf8(text, max);
+  size_t cut = t.rfind("\n\n");
+  if (cut == std::string::npos || cut < max / 2) {
+    size_t best = std::string::npos;
+    for (const char* end : {". ", ".\n", "? ", "! ", "\n"}) {
+      const size_t at = t.rfind(end);
+      if (at != std::string::npos && (best == std::string::npos || at > best)) best = at + 1;
+    }
+    cut = best;
+  }
+  if (cut != std::string::npos && cut >= max / 2) t.resize(cut);
+  while (!t.empty() && (t.back() == ' ' || t.back() == '\n')) t.pop_back();
+  return q(t) + QStringLiteral("\n(continues: read_passage %1)").arg(id);
 }
 
 }  // namespace
@@ -179,20 +207,62 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
       try { if (embed_) qv = embed_(pid, query); } catch (...) {}
       const auto facts = lc::pick_facts(store_, pid, query, qv ? &*qv : nullptr, 600, 8);
       const auto hits = lc::search_hybrid(store_, pid, query, qv ? &*qv : nullptr, 30);
-      const auto picked = lc::pick_passages(hits, 3000, static_cast<size_t>(k), 2);
+      // Weak hits only share a common word with the question: not answers.
+      std::vector<lc::SearchHit> good;
+      int weak = 0;
+      for (const auto& h : hits) {
+        if (lc::match_strength(h) == lc::Match::weak) ++weak;
+        else good.push_back(h);
+      }
+      const auto picked = lc::pick_passages(good, kTokensPerPassage * static_cast<size_t>(k), static_cast<size_t>(k), 2);
       QString out;
       if (!facts.empty()) {
         out += QStringLiteral("Remembered facts:\n");
         for (const auto& f : facts) out += QStringLiteral("- ") + clipped(f.text, kFactBytes) + QLatin1Char('\n');
         out += QLatin1Char('\n');
       }
+      const bool allPartial = !picked.empty() && std::none_of(picked.begin(), picked.end(), [](const lc::SearchHit& h) {
+        return lc::match_strength(h) == lc::Match::strong;
+      });
       int n = 0;
       for (const auto& h : picked) {
-        if (n == 0) out += QStringLiteral("Passages:\n");
-        out += QStringLiteral("[%1] %2\n%3\n\n").arg(++n).arg(q(lc::passage_label(h)), clipped(h.text, kPassageBytes));
+        if (n == 0) out += allPartial ? QStringLiteral("Passages (only partial matches: check they answer the question):\n")
+                                      : QStringLiteral("Passages:\n");
+        out += QStringLiteral("[%1] %2 · %3 match · passage %4\n%5\n\n")
+                   .arg(++n)
+                   .arg(q(lc::passage_label(h)), QString::fromLatin1(lc::match_name(lc::match_strength(h))))
+                   .arg(h.passage_id)
+                   .arg(clippedPassage(h.text, kPassageBytes, h.passage_id));
       }
-      if (out.isEmpty()) out = QStringLiteral("Nothing in this project's memory matches that.");
+      if (picked.empty())
+        out += weak > 0 ? QStringLiteral("No passage matched well: nothing in this project's files or notes answers that. "
+                                         "Don't answer from this memory; say it isn't there.")
+                        : QStringLiteral("Nothing in this project's files or notes matches that.");
+      else if (n > 0)
+        out += QStringLiteral("To read a passage in full with the text around it, call read_passage with its passage number.");
       logCall("recall", query, "ok");
+      lc::touch_connection(store_, session.connectionId);
+      return rpcResult(id, textResult(out.trimmed()));
+    }
+
+    if (tool == "read_passage") {
+      const auto v = args.value("passage");
+      if (!v.isDouble()) return rpcResult(id, textResult(QStringLiteral("Give the passage number from recall."), true));
+      const auto pid64 = static_cast<int64_t>(v.toDouble());
+      const int around = argInt(args, "around", 1, 0, 3);
+      const auto parts = lc::read_passages(store_, pid, pid64, around);
+      if (parts.empty()) {
+        logCall("read_passage", std::to_string(pid64), "error");
+        return rpcResult(id, textResult(QStringLiteral("There's no passage %1 in this project.").arg(pid64), true));
+      }
+      const auto& first = parts.front();
+      QString out = q(first.path.empty() ? first.root_title : first.path) + QStringLiteral("\n\n");
+      for (const auto& h : parts) {
+        out += QStringLiteral("── passage %1%2 · %3\n").arg(h.passage_id).arg(h.passage_id == pid64 ? QStringLiteral(" (asked for)") : QString(),
+                                                                          q(lc::passage_label(h)));
+        out += q(lc::clip_utf8(h.text, kPassageBytes)) + QStringLiteral("\n\n");
+      }
+      logCall("read_passage", std::to_string(pid64), "ok");
       lc::touch_connection(store_, session.connectionId);
       return rpcResult(id, textResult(out.trimmed()));
     }

@@ -55,7 +55,19 @@ struct SearchHit {
   int line_end = 0;
   std::string text;
   double score = 0;                      // lower is better (FTS5 bm25)
+  int position = 0;                      // order of the passage in its note or file
+  double coverage = -1;                  // share of the question's words it has, weighted by how
+                                         // telling each word is (0..1); -1: not a keyword hit
+  double similarity = -1;                // cosine similarity to the question (meaning search); -1: none
 };
+
+// How well a hit answers its question, from its coverage and similarity:
+// strong (most of the question's telling words, or close in meaning),
+// partial, or weak (a passage that only shares a common word). Weak hits are
+// not answers and are left out of what agents get (recall).
+enum class Match { strong, partial, weak };
+Match match_strength(const SearchHit& hit);
+const char* match_name(Match m);
 
 // ── Limits ───────────────────────────────────────────────────────────────────
 constexpr size_t kMaxNoteTitle = 120;           // characters
@@ -112,6 +124,11 @@ std::string fts_query(const std::vector<std::string>& terms);
 // whether the file's name matches, and overview files (README, manifests).
 std::vector<SearchHit> search(Store& store, const std::string& project_id, std::string_view question,
                               size_t limit = 40);
+
+// A passage of the project by id, with up to `around` passages before and
+// after it from the same note or file, in order. Empty if the id is not a
+// passage of this project.
+std::vector<SearchHit> read_passages(Store& store, const std::string& project_id, int64_t passage_id, int around = 0);
 
 // Picks what goes into a prompt: best first, at most `max_per_source` from
 // one note or file, at most `max_items`, within `budget_tokens`.
