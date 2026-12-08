@@ -53,7 +53,7 @@ LocoBrain is the Logos answer to that:
 
 ## 4. What the user does
 
-**Needs:** Logos Basecamp **0.4.1 or newer** (older versions never start the backend, and LocoBrain stays on "Starting…"), with the AI Gateway and Storage modules. Install it from the catalog `https://apps.bristinborah.com/logos-repo.json`.
+**Needs:** Logos Basecamp **0.4.1 or newer** (older versions never start the backend, and LocoBrain stays on "Starting…"), with the AI Gateway and Storage modules. Install it from the catalog `https://apps.bristinborah.com/logos-repo.json`. Agents connect through a small helper script that needs `sh` and one of `nc` with `-U` (OpenBSD netcat, the default on macOS, Debian and Ubuntu), `socat` or `python3`.
 
 ### 4.1 Create a project
 Open LocoBrain in Basecamp, click **New project**, name it. It starts **Private**: nothing outside the app can reach it.
