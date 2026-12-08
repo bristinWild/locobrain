@@ -37,6 +37,7 @@ Rectangle {
     function actionText(e) {
         return e.action === "connect" ? "connected"
              : e.action === "recall" ? "searched"
+             : e.action === "read_passage" ? "read a passage"
              : e.action === "get_project_context" ? "read the project overview"
              : e.action === "list_memories" ? "listed the facts"
              : e.action === "remember" ? "suggested a fact" : e.action

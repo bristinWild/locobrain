@@ -281,6 +281,119 @@ void test_file_ranking() {
 
 }  // namespace
 
+void test_front_matter() {
+  // YAML front matter at the top of a Markdown file is not searchable text.
+  auto parts = split_text("---\ntitle: Release notes\ntags: [mesh, relay]\n---\n# Relay\nThe relay listens on port 7400.\n", true);
+  CHECK_EQ(parts.size(), size_t(1));
+  CHECK(!contains(parts[0].text, "tags:"));
+  CHECK(contains(parts[0].text, "port 7400"));
+  CHECK_EQ(parts[0].line_start, 5);  // line numbers still point into the file
+  // A rule at the top with no "key: value" lines is kept.
+  auto rule = split_text("---\nJust text\n---\nmore", true);
+  CHECK(contains(rule[0].text, "Just text"));
+  // Not Markdown: untouched.
+  auto plain = split_text("---\na: b\n---\nx", false);
+  CHECK(contains(plain[0].text, "a: b"));
+}
+
+void test_match_and_read() {
+  FakeClock clock;
+  Store s(":memory:", clock.fn());
+  auto p = s.create_project("Mesh");
+  auto other = s.create_project("Other");
+  // Many passages about ports, none about the clipboard.
+  std::string body;
+  for (int i = 0; i < 12; ++i)
+    body += "# Service " + std::to_string(i) + "\nService " + std::to_string(i) + " listens on port " +
+            std::to_string(7000 + i) + " of the mesh.\n\n";
+  body += "# Payments\nThe gifter is a one-time entry in the ledger, never charged twice.\n";
+  auto note = add_note(s, p.id, "Ports", body);
+  add_note(s, other.id, "Secret", "The clipboard sync uses port 9999.");
+
+  // A question whose telling word is nowhere: every hit is weak.
+  auto miss = search(s, p.id, "what port does the clipboard use");
+  CHECK(!miss.empty());
+  for (const auto& h : miss) {
+    CHECK(h.coverage >= 0 && h.coverage < 0.35);
+    CHECK(match_strength(h) == Match::weak);
+  }
+  // A question it answers: the best hit is strong.
+  auto hit = search(s, p.id, "which port does service 7 listen on");
+  CHECK(!hit.empty());
+  CHECK(match_strength(hit[0]) == Match::strong);
+  auto gift = search(s, p.id, "is the gifter charged twice");
+  CHECK(!gift.empty());
+  CHECK(match_strength(gift[0]) == Match::strong);
+
+  // Hits know their place in the note; read_passages returns it with neighbours.
+  const auto& g = gift[0];
+  auto around = read_passages(s, p.id, g.passage_id, 1);
+  CHECK(!around.empty());
+  CHECK(std::any_of(around.begin(), around.end(), [&](const SearchHit& h) { return h.passage_id == g.passage_id; }));
+  for (size_t i = 1; i < around.size(); ++i) CHECK(around[i].position > around[i - 1].position);
+  CHECK(around.size() <= 3);
+  auto alone = read_passages(s, p.id, g.passage_id, 0);
+  CHECK_EQ(alone.size(), size_t(1));
+  CHECK(contains(alone[0].text, "gifter"));
+  // Scoped to the project: another project's passage is not readable.
+  auto secret = search(s, other.id, "clipboard");
+  CHECK(!secret.empty());
+  CHECK(read_passages(s, p.id, secret[0].passage_id, 1).empty());
+  CHECK(read_passages(s, p.id, 999999, 1).empty());
+  (void)note;
+
+  // Meaning hits and unknown hits.
+  SearchHit close;
+  close.similarity = 0.7;
+  CHECK(match_strength(close) == Match::strong);
+  SearchHit near;
+  near.similarity = 0.5;
+  CHECK(match_strength(near) == Match::weak);
+  SearchHit unknown;
+  CHECK(match_strength(unknown) == Match::partial);
+}
+
+void test_word_lists() {
+  FakeClock clock;
+  Store s(":memory:", clock.fn());
+  auto p = s.create_project("Forumer");
+  // A word list in code: quoted words, a few to a line.
+  std::string code = "const WORDS = [\n";
+  const char* words[] = {"abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd",
+                         "abuse", "access", "accident", "account", "accuse", "achieve", "acid", "acoustic", "acquire",
+                         "across", "act", "action", "actor", "actress", "actual", "adapt", "add", "addict", "address",
+                         "adjust", "admit", "chicken", "recipe", "rice", "spice", "zebra", "zone", "zoo"};
+  for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i) code += std::string("  \"") + words[i] + "\",\n";
+  code += "];\n";
+  add_note(s, p.id, "wordlist.js", code);
+  // One word a line.
+  std::string plain;
+  for (const char* w : words) plain += std::string(w) + "\n";
+  add_note(s, p.id, "words.txt", plain);
+
+  // Only the word lists have the words: every hit is weak.
+  auto miss = search(s, p.id, "biriyani recipe with chicken and rice");
+  CHECK(!miss.empty());
+  for (const auto& h : miss) CHECK(match_strength(h) == Match::weak);
+
+  // With a real recipe in the project, it comes first and is strong.
+  add_note(s, p.id, "Shared recipes", "# Chicken biriyani\nSoak the rice, brown the chicken with the spices, then layer and cook on low heat.");
+  auto hit = search(s, p.id, "biriyani recipe with chicken and rice");
+  CHECK(!hit.empty());
+  CHECK(contains(hit[0].text, "biriyani"));
+  CHECK(match_strength(hit[0]) == Match::strong);
+
+  // Prose is not a word list.
+  std::string prose;
+  for (int i = 0; i < 12; ++i) prose += "The relay forwards packets between peers that cannot reach each other directly.\n";
+  auto prose_hits = search(s, p.id, "relay forwards packets");
+  (void)prose_hits;
+  add_note(s, p.id, "Relay", prose);
+  auto relay = search(s, p.id, "relay forwards packets");
+  CHECK(!relay.empty());
+  CHECK(match_strength(relay[0]) == Match::strong);
+}
+
 void test_memory() {
   test_ranking();
   test_file_ranking();
@@ -289,4 +402,7 @@ void test_memory() {
   test_notes_and_search();
   test_pick_and_label();
   test_turn_with_memory();
+  test_front_matter();
+  test_match_and_read();
+  test_word_lists();
 }

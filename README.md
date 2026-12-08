@@ -53,6 +53,8 @@ LocoBrain is the Logos answer to that:
 
 ## 4. What the user does
 
+**Needs:** Logos Basecamp **0.4.1 or newer** (older versions never start the backend, and LocoBrain stays on "Starting…"), with the AI Gateway and Storage modules. Install it from the catalog `https://apps.bristinborah.com/logos-repo.json`.
+
 ### 4.1 Create a project
 Open LocoBrain in Basecamp, click **New project**, name it. It starts **Private**: nothing outside the app can reach it.
 
@@ -320,3 +322,9 @@ LocoBrain only consumes these through their public interfaces.
 - Hosting anything: no servers, no accounts, no LocoBrain cloud.
 - Competing with agents: LocoBrain provides memory, not a general coding/automation agent.
 - Changing other developers' codebases to make LocoBrain work.
+
+---
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT License](LICENSE-MIT), at your option. Contributions are dual licensed the same way, unless you say otherwise.

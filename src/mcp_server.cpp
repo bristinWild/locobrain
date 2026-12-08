@@ -66,7 +66,33 @@ esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 hello="{\"token\":\"$(esc "$token")\",\"quiet\":true"
 if [ -n "$project" ]; then hello="$hello,\"project\":\"$(esc "$project")\""; fi
 hello="$hello}"
-{ printf '%s\n' "$hello"; cat; } | nc -U "$sock"
+# nc stays on the socket after its input ends, so the agent's end of the pipe closing would
+# leave this running. Feed nc through a private fifo; when the agent closes stdin, give the
+# last reply a moment to arrive, then stop.
+dir=$(mktemp -d "${TMPDIR:-/tmp}/locobrain-mcp.XXXXXX") || exit 1
+fifo="$dir/in"; mkfifo -m 600 "$fifo" || { rmdir "$dir"; exit 1; }
+ncpid=""; watch=""; writer=""
+cleanup() {
+  for p in "$watch" "$writer" "$ncpid"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
+  rm -f "$fifo"; rmdir "$dir" 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP PIPE
+nc -U "$sock" < "$fifo" &
+ncpid=$!
+# The agent's input, kept on fd 3 (a background job's stdin would be /dev/null).
+exec 3<&0
+( printf '%s\n' "$hello"; exec cat <&3 ) > "$fifo" &
+writer=$!
+exec 3<&-
+# LocoBrain closed the connection (a wrong token, LocoBrain quit): stop too.
+me=$$
+( while kill -0 "$ncpid" 2>/dev/null; do sleep 0.2; done; kill "$me" 2>/dev/null ) >/dev/null 2>&1 &
+watch=$!
+wait "$writer"
+# The agent closed its input: give the last reply a moment to arrive, then stop.
+i=0
+while kill -0 "$ncpid" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 )SH";
 
 QString McpServer::helperPath(const QString& dir) {

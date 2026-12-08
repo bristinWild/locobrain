@@ -155,6 +155,26 @@ Item {
                 textFormat: Text.PlainText
                 color: appTheme.textSecondary; font.family: appTheme.font; font.pixelSize: 13
             }
+            // Basecamp before 0.4.1 never tells the backend it may start, so it
+            // stays here: after a while, say what LocoBrain needs.
+            Text {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: 380
+                Layout.topMargin: 6
+                visible: startupSlow.slow && !(appStore.status && appStore.status !== "Ready" && appStore.status !== "Starting…")
+                text: "This is taking longer than it should. LocoBrain needs Logos Basecamp 0.4.1 or newer: if yours is older, update Basecamp and open LocoBrain again."
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                color: appTheme.textSecondary; font.family: appTheme.font; font.pixelSize: 12
+            }
+        }
+        Timer {
+            id: startupSlow
+            property bool slow: false
+            interval: 12000
+            running: !appStore.ready && !appStore.locked && !slow
+            onTriggered: slow = true
         }
     }
 

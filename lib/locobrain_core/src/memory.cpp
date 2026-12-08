@@ -168,7 +168,20 @@ std::vector<Passage> split_text(std::string_view text, bool markdown, size_t tar
     if (!blank(piece)) last = number;  // nor end on them (line numbers)
   };
 
-  for (const Line& line : split_lines(text)) {
+  // YAML front matter ("---" … "---" at the very top of a Markdown file) is
+  // metadata for site generators, not text to search: skipped.
+  const auto lines = split_lines(text);
+  size_t start = 0;
+  if (markdown && !lines.empty() && trim(lines[0].text) == "---") {
+    bool keys = false;  // YAML has "key: value" lines; a lone rule at the top does not
+    for (size_t i = 1; i < lines.size() && i < 200; ++i) {
+      const auto t = trim(lines[i].text);
+      if (t == "---" || t == "...") { if (keys) start = i + 1; break; }
+      if (t.find(':') != std::string::npos) keys = true;
+    }
+  }
+  for (size_t li = start; li < lines.size(); ++li) {
+    const Line& line = lines[li];
     if (markdown) {
       if (is_fence(line.text)) in_fence = !in_fence;
       if (!in_fence) {
@@ -384,6 +397,42 @@ std::string lowered(std::string_view s) {
   return out;
 }
 
+// A passage that is a list of words (a dictionary, a word list in code:
+// one word a line, or "abandon", "ability", …) contains almost any word a
+// question has, yet answers nothing. Most of its tokens are single words, alone
+// on their line or quoted one by one.
+bool word_list(std::string_view text) {
+  size_t tokens = 0, lone = 0, lines = 0, short_lines = 0;
+  size_t start = 0;
+  while (start <= text.size()) {
+    size_t end = text.find('\n', start);
+    if (end == std::string_view::npos) end = text.size();
+    const std::string_view line = text.substr(start, end - start);
+    size_t in_line = 0;
+    size_t i = 0;
+    while (i < line.size()) {
+      while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == ',')) ++i;
+      const size_t b = i;
+      while (i < line.size() && line[i] != ' ' && line[i] != '\t' && line[i] != ',') ++i;
+      if (i == b) continue;
+      std::string_view tok = line.substr(b, i - b);
+      ++tokens;
+      ++in_line;
+      // A quoted word ("abandon" or 'abandon'): a list item.
+      if (tok.size() >= 3 && (tok.front() == '"' || tok.front() == '\'') && tok.back() == tok.front()) ++lone;
+    }
+    if (in_line > 0) {
+      ++lines;
+      if (in_line <= 2) ++short_lines;
+    }
+    start = end + 1;
+  }
+  if (tokens < 30) return false;
+  const bool quoted = lone * 10 >= tokens * 6;                       // 60% quoted single words
+  const bool one_a_line = lines >= 20 && short_lines * 10 >= lines * 8 && tokens <= lines * 2;  // 80% of lines are a word or two
+  return quoted || one_a_line;
+}
+
 // Words of a path: "docs/releases/v0.3.0.md" → docs, releases, v0, 3, 0, md.
 std::vector<std::string> path_words(std::string_view path) {
   std::vector<std::string> out;
@@ -468,7 +517,7 @@ std::vector<SearchHit> search(Store& store, const std::string& project_id, std::
   auto st = store.db().prepare(
       "SELECT c.id, c.source_id, COALESCE(s.parent_id, s.id), COALESCE(p.title, s.title), s.kind, "
       "  CASE WHEN s.kind = 'file' THEN s.path_or_ref ELSE s.title END, "
-      "  c.heading, c.line_start, c.line_end, c.text, bm25(chunks_fts, 1.0, 0.6) AS score "
+      "  c.heading, c.line_start, c.line_end, c.text, bm25(chunks_fts, 1.0, 0.6) AS score, c.position "
       "FROM chunks_fts "
       "JOIN chunks c ON c.id = chunks_fts.rowid "
       "JOIN sources s ON s.id = c.source_id "
@@ -490,6 +539,7 @@ std::vector<SearchHit> search(Store& store, const std::string& project_id, std::
     h.line_end = static_cast<int>(st.integer(8));
     h.text = st.text(9);
     h.score = st.real(10);
+    h.position = static_cast<int>(st.integer(11));
     out.push_back(std::move(h));
   }
   if (out.empty()) return out;
@@ -533,7 +583,9 @@ std::vector<SearchHit> search(Store& store, const std::string& project_id, std::
       if (in_text) covered += weight[gi];
       if (in_name && weight[gi] > 0.5) ++named;  // the project's own name doesn't count
     }
-    const double coverage = weight_sum > 0 ? covered / weight_sum : 0;
+    double coverage = weight_sum > 0 ? covered / weight_sum : 0;
+    if (word_list(h.text)) coverage *= 0.25;  // has the words, answers nothing
+    out[i].coverage = coverage;
     const double relevance = best_bm25 < 0 ? h.score / best_bm25 : 0;  // 0..1, 1 = best keyword match
     double score = 2.0 * coverage + 1.0 * relevance + 0.8 * static_cast<double>(std::min<size_t>(named, 2));
     if (h.kind == "file" && overview_file(h.path)) score += 0.4;
@@ -579,6 +631,26 @@ std::vector<SearchHit> pick_passages(const std::vector<SearchHit>& hits, size_t 
   return out;
 }
 
+Match match_strength(const SearchHit& hit) {
+  // Keyword coverage is weighted by how telling each word is, so a passage
+  // that only shares a word found all over the project ("port" in a network
+  // project) covers little of a question whose telling word ("clipboard") is
+  // nowhere. Meaning similarity: for nomic-style embeddings, related passages
+  // score about 0.55 and up, close ones 0.65 and up.
+  if (hit.coverage < 0 && hit.similarity < 0) return Match::partial;  // nothing to judge by
+  if (hit.coverage >= 0.6 || hit.similarity >= 0.65) return Match::strong;
+  if (hit.coverage >= 0.35 || hit.similarity >= 0.55) return Match::partial;
+  return Match::weak;
+}
+
+const char* match_name(Match m) {
+  switch (m) {
+    case Match::strong: return "strong";
+    case Match::partial: return "partial";
+    default: return "weak";
+  }
+}
+
 std::string passage_label(const SearchHit& hit) {
   std::string label = hit.path.empty() ? hit.root_title : hit.path;
   if (hit.kind == "file") {
@@ -614,7 +686,7 @@ void normalise(std::vector<float>& v) {
 constexpr const char* kHitColumns =
     "SELECT c.id, c.source_id, COALESCE(s.parent_id, s.id), COALESCE(p.title, s.title), s.kind, "
     "  CASE WHEN s.kind = 'file' THEN s.path_or_ref ELSE s.title END, "
-    "  c.heading, c.line_start, c.line_end, c.text "
+    "  c.heading, c.line_start, c.line_end, c.text, c.position "
     "FROM chunks c JOIN sources s ON s.id = c.source_id LEFT JOIN sources p ON p.id = s.parent_id ";
 
 SearchHit read_hit(const Stmt& st) {
@@ -629,10 +701,32 @@ SearchHit read_hit(const Stmt& st) {
   h.line_start = static_cast<int>(st.integer(7));
   h.line_end = static_cast<int>(st.integer(8));
   h.text = st.text(9);
+  h.position = static_cast<int>(st.integer(10));
   return h;
 }
 
 }  // namespace
+
+std::vector<SearchHit> read_passages(Store& store, const std::string& project_id, int64_t passage_id, int around) {
+  std::vector<SearchHit> out;
+  around = std::clamp(around, 0, 3);
+  std::string source_id;
+  int position = 0;
+  {
+    auto st = store.db().prepare("SELECT source_id, position FROM chunks WHERE id = ?1 AND project_id = ?2");
+    st.bind(1, passage_id).bind(2, project_id);
+    if (!st.step()) return out;
+    source_id = st.text(0);
+    position = static_cast<int>(st.integer(1));
+  }
+  auto st = store.db().prepare(std::string(kHitColumns) +
+                               "WHERE c.source_id = ?1 AND c.project_id = ?2 AND c.position BETWEEN ?3 AND ?4 "
+                               "ORDER BY c.position");
+  st.bind(1, source_id).bind(2, project_id).bind(3, static_cast<int64_t>(position - around))
+      .bind(4, static_cast<int64_t>(position + around));
+  while (st.step()) out.push_back(read_hit(st));
+  return out;
+}
 
 std::vector<PendingPassage> passages_to_embed(Store& store, const std::string& model, size_t limit) {
   auto st = store.db().prepare(
@@ -701,6 +795,7 @@ std::vector<SearchHit> vector_search(Store& store, const std::string& project_id
     if (!st.step()) continue;
     SearchHit h = read_hit(st);
     h.score = -sim;
+    h.similarity = sim;
     out.push_back(std::move(h));
   }
   return out;
@@ -710,12 +805,18 @@ std::vector<SearchHit> fuse(const std::vector<SearchHit>& keyword, const std::ve
                             size_t limit) {
   constexpr double k = 60;
   std::map<int64_t, std::pair<double, const SearchHit*>> score;
+  std::map<int64_t, std::pair<double, double>> signal;  // best coverage, best similarity
   std::vector<int64_t> order;
   auto add = [&](const std::vector<SearchHit>& list) {
     for (size_t r = 0; r < list.size(); ++r) {
       auto [it, fresh] = score.try_emplace(list[r].passage_id, 0.0, &list[r]);
       if (fresh) order.push_back(list[r].passage_id);
       it->second.first += 1.0 / (k + static_cast<double>(r) + 1.0);
+      auto [sit, sfresh] = signal.try_emplace(list[r].passage_id, list[r].coverage, list[r].similarity);
+      if (!sfresh) {
+        sit->second.first = std::max(sit->second.first, list[r].coverage);
+        sit->second.second = std::max(sit->second.second, list[r].similarity);
+      }
     }
   };
   add(keyword);
@@ -727,6 +828,8 @@ std::vector<SearchHit> fuse(const std::vector<SearchHit>& keyword, const std::ve
     if (out.size() >= limit) break;
     SearchHit h = *score[id].second;
     h.score = -score[id].first;
+    h.coverage = signal[id].first;
+    h.similarity = signal[id].second;
     out.push_back(std::move(h));
   }
   return out;
