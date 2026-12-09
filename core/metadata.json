@@ -1,0 +1,25 @@
+{
+  "name": "locobrain_core",
+  "display_name": "LocoBrain Core",
+  "version": "0.0.1",
+  "type": "core",
+  "interface": "universal",
+  "category": "productivity",
+  "description": "LocoBrain's memory and agent door, as a module that runs with or without a window. Skeleton: proves the split before the engine moves in.",
+  "main": "locobrain_core_plugin",
+  "dependencies": [],
+
+  "nix": {
+    "packages": {
+      "build": [],
+      "runtime": []
+    },
+    "external_libraries": [],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": []
+    }
+  }
+}

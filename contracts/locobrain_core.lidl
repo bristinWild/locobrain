@@ -1,0 +1,13 @@
+module locobrain_core {
+  version "0.0.1"
+  description "LocoBrain core: memory and agent door that runs with or without a window. Skeleton."
+  category "productivity"
+  depends []
+
+  method ping() -> tstr
+  method whoCalled() -> tstr
+  method guarded() -> tstr
+  method heartbeat() -> tstr
+
+  event tick(payloadJson: tstr)
+}

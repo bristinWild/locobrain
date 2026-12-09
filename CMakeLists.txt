@@ -29,6 +29,8 @@ logos_module(
         src/gateway.cpp
         src/logos_gateway_transport.h
         src/logos_gateway_transport.cpp
+        src/core_probe.h
+        src/core_probe.cpp
         src/data_location.h
         src/data_location.cpp
         src/backup.h

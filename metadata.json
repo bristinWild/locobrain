@@ -12,7 +12,8 @@
   "view": "qml/Main.qml",
   "dependencies": [
     "ai_gateway_core",
-    "storage_module"
+    "storage_module",
+    "locobrain_core"
   ],
   "dependency_overrides": {
     "ai_gateway_core": {
@@ -20,6 +21,9 @@
     },
     "storage_module": {
       "file": "contracts/storage_module.lidl"
+    },
+    "locobrain_core": {
+      "file": "contracts/locobrain_core.lidl"
     }
   },
   "codegen": {

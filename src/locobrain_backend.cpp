@@ -1,4 +1,5 @@
 #include "locobrain_backend.h"
+#include "core_probe.h"
 
 #include <algorithm>
 #include <chrono>
@@ -296,6 +297,7 @@ void LocobrainBackend::onContextReady() {
       [this] {
         QMetaObject::invokeMethod(this, [this] { if (gateway_) gateway_->onModelsChanged(); }, Qt::QueuedConnection);
       });
+  probeCore(*this);  // 0.4.0 skeleton, step 1
   std::cerr << "[locobrain] started (" << locobrain_core::engine_name() << ")" << std::endl;
 }
 
