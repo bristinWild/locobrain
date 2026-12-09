@@ -294,6 +294,8 @@ void McpServer::work(std::string dbPath, std::string key, ModelFn model, McpEngi
       return locobrain_core::QueryVector{m, (*v)[0], locobrain_core::similarity_floor(m)};
     });
     engine = std::make_unique<McpEngine>(*store, std::move(embed));
+    engine->setDoor(path_.toStdString(), QDir(QFileInfo(QString::fromStdString(dbPath)).absolutePath())
+                                             .filePath(QStringLiteral("locobrain-mcp")).toStdString());
   }
   for (;;) {
     Task t;
@@ -313,7 +315,7 @@ void McpServer::work(std::string dbPath, std::string key, ModelFn model, McpEngi
     } else if (t.first) {
       McpSession session;
       reply = engine->connect(t.line, session);
-      if (session.connectionId.empty()) close = true; else sessions[t.client] = session;
+      if (!session.active()) close = true; else sessions[t.client] = session;
     } else {
       auto it = sessions.find(t.client);
       if (it == sessions.end()) { close = true; }

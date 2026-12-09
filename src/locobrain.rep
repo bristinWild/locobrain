@@ -271,6 +271,10 @@ class Locobrain
     // Forgets the passphrase and closes the database: the unlock screen
     // returns. Refused while an answer is running.
     SLOT(QString lockNow())
+    // 0.4.0: the owner key lets a program on this computer manage projects and
+    // agent connections through the agent door. It lives in owner.key (0600) in
+    // the data folder; this makes a new one and ends the old one.
+    SLOT(QString rotateOwnerKey())
 
     // ── Backup to Logos Storage (2.6) ─────────────────────────────────────────
     // Needs encryption on (2.4): the file stored is the encrypted database, so

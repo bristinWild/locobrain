@@ -81,6 +81,7 @@ public:
   QString enableEncryption(QString passphrase);
   QString changePassphrase(QString current, QString next);
   QString lockNow();
+  QString rotateOwnerKey();
   // The app's window closed: lock, unless the passphrase file unlocked it
   // (then it stays open without a window). Not part of the .rep.
   QString windowClosed();
@@ -208,6 +209,9 @@ private:
 
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;
+  bool serverMode_ = false;          // server.json present: the door opens even with no Connectable project
+  // Writes a new owner key to owner.key; makes one if there is none (or the file is gone).
+  void ensureOwnerKey(bool replace);
   bool gatewaySubscribed_ = false;  // AI Gateway events subscribed (once it answered)
   QString dir_;                  // the data folder
   std::string dbKey_;            // the passphrase while unlocked ("" = not encrypted or locked)

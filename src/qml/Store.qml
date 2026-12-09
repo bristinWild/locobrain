@@ -200,6 +200,9 @@ QtObject {
     function changePassphrase(current, next, done) {
         call(backend.changePassphrase(current, next), function () { done(true, "") }, function (err) { done(false, err) })
     }
+    function rotateOwnerKey() {
+        call(backend.rotateOwnerKey(), function () { notice("New owner key written. The old one no longer works.", false) })
+    }
     function lockNow() {
         call(backend.lockNow(), function () {
             projectsReset()

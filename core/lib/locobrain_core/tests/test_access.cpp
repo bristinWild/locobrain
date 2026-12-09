@@ -33,6 +33,7 @@ void test_hash_and_token() {
   const std::string a = random_token(), b = random_token();
   CHECK_EQ(a.size(), size_t(4 + 48));
   CHECK(a.rfind("lbk_", 0) == 0 && a != b);
+  CHECK(is_owner_key("lbo_x") && !is_owner_key(a));
   // clip never cuts inside a character
   CHECK_EQ(clip_utf8("héllo", 2), std::string("h"));
   CHECK_EQ(clip_utf8("héllo", 3), std::string("hé"));
@@ -156,8 +157,25 @@ void test_log_and_author() {
 
 }  // namespace
 
+void test_owner_key() {
+  Clock clock;
+  Store store(":memory:", clock.fn());
+  CHECK(!has_owner_key(store));
+  CHECK(!check_owner_key(store, "lbo_" + std::string(48, '0')));
+  const std::string k1 = create_owner_key(store);
+  CHECK(k1.rfind("lbo_", 0) == 0 && k1.size() == 52);
+  CHECK(has_owner_key(store));
+  CHECK(check_owner_key(store, k1));
+  CHECK(!check_owner_key(store, k1.substr(0, 51) + (k1.back() == '0' ? "1" : "0")));
+  CHECK(!check_owner_key(store, "lbk_" + k1.substr(4)));       // an agent-looking token never passes
+  CHECK(store.get_setting("owner_key_hash").value_or("") != k1);   // only the hash is stored
+  const std::string k2 = create_owner_key(store);
+  CHECK(k2 != k1 && check_owner_key(store, k2) && !check_owner_key(store, k1));   // rotation ends the old key
+}
+
 void test_access() {
   test_hash_and_token();
+  test_owner_key();
   test_connections();
   test_log_and_author();
 }

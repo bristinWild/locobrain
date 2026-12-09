@@ -1,4 +1,6 @@
 #include "engine.h"
+#include <QTimer>
+#include <QSaveFile>
 #include "server_settings.h"
 
 #include <algorithm>
@@ -235,6 +237,7 @@ void Engine::openStore(const QString& dir) {
 
   // 0.4.0: settings for running without a window (server.json, optional).
   const auto server = server_settings::load(dir);
+  serverMode_ = server.present;
   if (!server.error.isEmpty()) std::cerr << "[locobrain] " << server.error.toStdString() << ": ignored" << std::endl;
   if (!server.ollama.isEmpty()) {
     locobrain_core::set_ollama_address(server.ollama.toStdString());
@@ -282,6 +285,7 @@ void Engine::openStore(const QString& dir) {
     setTheme(validTheme(theme) ? theme : QStringLiteral("light"));
     backupAuto_ = store_->get_setting("backup_auto").value_or("0") == "1";
     backupShare_ = store_->get_setting("backup_share").value_or("0") == "1";
+    ensureOwnerKey(false);
     setReady(true);
     setStatus(QStringLiteral("Ready"));
     publishBackup();
@@ -458,6 +462,33 @@ QString Engine::changePassphrase(QString current, QString next) {
   if (!error.isEmpty()) return fail(error);
   if (!store_) return fail(QStringLiteral("Couldn't reopen your data. Restart LocoBrain."));
   return ok();
+}
+
+void Engine::ensureOwnerKey(bool replace) {
+  if (!store_ || dir_.isEmpty()) return;
+  const QString path = QDir(dir_).filePath(QStringLiteral("owner.key"));
+  const QFileInfo fi(path);
+  if (!replace && locobrain_core::has_owner_key(*store_) && fi.isFile() && !fi.isSymLink()) return;
+  if (fi.isSymLink()) QFile::remove(path);   // never write through a link
+  const std::string key = locobrain_core::create_owner_key(*store_);
+  QSaveFile f(path);
+  bool written = f.open(QIODevice::WriteOnly);
+  if (written) {
+    f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    f.write(QByteArray::fromStdString(key) + '\n');
+    written = f.commit();
+  }
+  if (written) QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+  std::cerr << "[locobrain] " << (written ? "owner key written to owner.key in the data folder" : "couldn't write owner.key")
+            << std::endl;
+  publishAgents();
+}
+
+QString Engine::rotateOwnerKey() {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    ensureOwnerKey(true);
+    return ok();
+  });
 }
 
 QString Engine::windowClosed() {
@@ -1853,6 +1884,7 @@ void Engine::publishAgents() {
                        {QStringLiteral("socket"), on ? mcp_->socketPath() : McpServer::defaultSocketPath()},
                        {QStringLiteral("helper"), helper},
                        {QStringLiteral("helperFound"), QFileInfo(helper).isFile()},
+                       {QStringLiteral("ownerKey"), dir_.isEmpty() ? QString() : QDir(dir_).filePath(QStringLiteral("owner.key"))},
                        {QStringLiteral("seq"), static_cast<double>(agentSeq_)}}));
 }
 
@@ -1866,14 +1898,24 @@ void Engine::syncMcp() {
   if (store_ && !dataPath_.isEmpty())
     for (const auto& p : store_->list_projects())
       if (p.privacy_mode == "connectable") { any = true; break; }
-  if (!any) {
+  if (!any && !serverMode_) {
     if (mcp_ && mcp_->running()) mcp_->stop();
     publishAgents();
     return;
   }
   if (!mcp_) {
     mcp_ = std::make_unique<McpServer>();
-    QObject::connect(mcp_.get(), &McpServer::activity, this, [this] { ++agentSeq_; publishAgents(); });
+    QObject::connect(mcp_.get(), &McpServer::activity, this, [this] {
+      ++agentSeq_;
+      publishAgents();
+      // The owner may have made projects or changed access through the door:
+      // show it, and open or close the door to match (after this reply is out).
+      QTimer::singleShot(0, this, [this] {
+        if (!store_) return;
+        refreshProjects();
+        syncMcp();
+      });
+    });
   }
   if (!mcp_->running()) {
     const QString err = mcp_->start(McpServer::defaultSocketPath(), dataPath_.toStdString(), dbKey_,

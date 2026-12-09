@@ -107,6 +107,33 @@ std::string random_token() {
   return out;
 }
 
+namespace {
+constexpr const char* kOwnerKeyHash = "owner_key_hash";
+}  // namespace
+
+std::string create_owner_key(Store& store) {
+  std::string key = random_token();
+  key.replace(0, 4, "lbo_");
+  store.set_setting(kOwnerKeyHash, sha256_hex(key));
+  return key;
+}
+
+bool has_owner_key(Store& store) {
+  return !store.get_setting(kOwnerKeyHash).value_or("").empty();
+}
+
+bool is_owner_key(std::string_view key) { return key.rfind("lbo_", 0) == 0; }
+
+bool check_owner_key(Store& store, std::string_view key) {
+  if (!is_owner_key(key) || key.size() != 52) return false;
+  const std::string want = store.get_setting(kOwnerKeyHash).value_or("");
+  if (want.size() != 64) return false;
+  const std::string got = sha256_hex(key);
+  unsigned char diff = 0;   // compare without stopping early
+  for (size_t i = 0; i < 64; ++i) diff |= static_cast<unsigned char>(got[i] ^ want[i]);
+  return diff == 0;
+}
+
 std::string clip_utf8(std::string_view text, size_t max_bytes) {
   if (text.size() <= max_bytes) return std::string(text);
   size_t cut = max_bytes;

@@ -15,6 +15,8 @@
 #include <string>
 
 #include <QByteArray>
+#include <QJsonObject>
+#include <QJsonValue>
 
 #include "locobrain_core/memory.h"
 #include "locobrain_core/store.h"
@@ -25,6 +27,9 @@ struct McpSession {
   std::string label;
   bool initialized = false;
   bool closeAfterReply = false;   // the connection is no longer allowed
+  bool owner = false;             // 0.4.0: connected with the owner key (manages, doesn't read memory)
+  std::string ownerHash;          // hash of the key it connected with: a new key ends this session
+  bool active() const { return owner || !connectionId.empty(); }
 };
 
 class McpEngine {
@@ -42,7 +47,17 @@ class McpEngine {
   // One JSON-RPC message. Returns the reply line ("" for a notification).
   QByteArray handle(const QByteArray& line, McpSession& session);
 
+  // Where agents connect, for the setup an owner gets with a new connection.
+  void setDoor(std::string socketPath, std::string helperPath) {
+    socket_ = std::move(socketPath);
+    helper_ = std::move(helperPath);
+  }
+
  private:
+  // The owner's session: the management tools only (0.4.0, owner key).
+  QByteArray handleOwner(const QJsonObject& req, const QJsonValue& id, McpSession& session);
+  std::string socket_, helper_;
+
   locobrain_core::Store& store_;
   EmbedFn embed_;
 };

@@ -70,6 +70,24 @@ Rectangle {
             PillButton { visible: card.store.encrypted; theme: card.theme; text: "Change passphrase"; onClicked: { card.mode = "change"; cur.focusField() } }
         }
 
+        // 0.4.0: the owner key (agent door management for programs)
+        ColumnLayout {
+            visible: card.mode === "" && !card.store.locked && !!card.store.agents.ownerKey
+            Layout.fillWidth: true
+            spacing: 6
+            Text {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: "Owner key: lets a program on this computer create projects and agent connections through the agent door, without this window. Anyone who can read the file has that power. It is in:"
+                color: card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 13
+            }
+            Text {
+                Layout.fillWidth: true; elide: Text.ElideLeft
+                text: card.store.agents.ownerKey || ""
+                color: card.theme.textSecondary; font.family: "monospace"; font.pixelSize: 12
+            }
+            PillButton { theme: card.theme; text: "Replace owner key"; onClicked: card.store.rotateOwnerKey() }
+        }
+
         // Form
         ColumnLayout {
             visible: card.mode !== ""

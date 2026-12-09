@@ -40,7 +40,11 @@ Rectangle {
              : e.action === "read_passage" ? "read a passage"
              : e.action === "get_project_context" ? "read the project overview"
              : e.action === "list_memories" ? "listed the facts"
-             : e.action === "remember" ? "suggested a fact" : e.action
+             : e.action === "remember" ? "suggested a fact"
+             : e.action === "owner:create_project" ? "created this project"
+             : e.action === "owner:set_project_access" ? "set access to " + e.detail
+             : e.action === "owner:create_connection" ? "connected an agent"
+             : e.action === "owner:revoke_connection" ? "revoked a connection" : e.action
     }
     function create() {
         if (busy) return

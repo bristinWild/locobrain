@@ -282,6 +282,10 @@ QString LocobrainBackend::lockNow() {
   return forward([&](logos::CallError* e, Timeout t) { return modules().locobrain_core.lockNow(e, t); });
 }
 
+QString LocobrainBackend::rotateOwnerKey() {
+  return forward([&](logos::CallError* e, Timeout t) { return modules().locobrain_core.rotateOwnerKey(e, t); });
+}
+
 QString LocobrainBackend::checkBackup() {
   return forward([&](logos::CallError* e, Timeout t) { return modules().locobrain_core.checkBackup(e, t); });
 }

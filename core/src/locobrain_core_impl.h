@@ -58,6 +58,7 @@ public:
     std::string enableEncryption(const std::string& passphrase);
     std::string changePassphrase(const std::string& current, const std::string& next);
     std::string lockNow();
+    std::string rotateOwnerKey();
     std::string checkBackup();
     std::string backupNow();
     std::string restoreBackup(const std::string& passphrase);

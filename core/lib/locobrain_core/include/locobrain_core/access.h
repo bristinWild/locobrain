@@ -82,6 +82,16 @@ void clear_access_log(Store& store, const std::string& project_id);
 // ── Helpers (exposed for tests) ──────────────────────────────────────────────
 std::string sha256_hex(std::string_view data);
 std::string random_token();                  // "lbk_" + 48 hex characters from the system's random source
+
+// ── Owner key (0.4.0) ────────────────────────────────────────────────────────
+// One key that may manage everything through the agent door: create projects,
+// make them Connectable, create and revoke connections, read the log. "lbo_"
+// + 48 hex characters; like a token, only its hash is kept (setting
+// "owner_key_hash"). Making a new one ends the old one.
+std::string create_owner_key(Store& store);
+bool has_owner_key(Store& store);
+bool check_owner_key(Store& store, std::string_view key);
+bool is_owner_key(std::string_view key);     // has the owner prefix (not checked)
 std::string clip_utf8(std::string_view text, size_t max_bytes);   // never cuts inside a character
 
 }  // namespace locobrain_core

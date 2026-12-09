@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -132,6 +133,15 @@ QByteArray McpEngine::connect(const QByteArray& raw, McpSession& session) {
   const std::string project = s(doc.object().value("project").toString());
   const bool quiet = doc.object().value("quiet").toBool(false);   // the shell helper wants no "ok" line on the agent's stream
   try {
+    if (lc::is_owner_key(token)) {
+      if (!lc::check_owner_key(store_, token)) return fail(QStringLiteral("That owner key isn't valid (it may have been replaced)."));
+      session = McpSession{};
+      session.owner = true;
+      session.label = "owner";
+      session.ownerHash = lc::sha256_hex(token);
+      if (quiet) return QByteArray();
+      return line({{"ok", true}, {"owner", true}});
+    }
     auto auth = lc::authenticate(store_, token);
     if (!auth.ok) {
       // Log against the project only when the token itself was recognised.
@@ -163,6 +173,8 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
   const QJsonValue id = req.value("id");
   if (method.isEmpty()) return isNotification ? QByteArray() : rpcError(id, -32600, QStringLiteral("Invalid request"));
   if (isNotification) return {};   // notifications/initialized, notifications/cancelled, …
+
+  if (session.owner) return handleOwner(req, id, session);
 
   // Is this connection still allowed? (Revoked, expired or the project went Private.)
   try {
@@ -328,3 +340,178 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
     return rpcResult(id, textResult(QStringLiteral("LocoBrain couldn't do that right now."), true));
   }
 }
+
+// ── Owner (0.4.0) ────────────────────────────────────────────────────────────
+// What the window does, for a program holding the owner key: projects, who may
+// connect, and the log. It never reads a project's memory itself (connect an
+// agent for that). Each change is written to that project's access log as
+// "owner".
+
+namespace {
+
+QJsonArray ownerToolList() {
+  auto tool = [](const char* name, const char* desc, const QJsonObject& props, const QJsonArray& req, bool readOnly) {
+    return QJsonObject{{"name", name}, {"description", desc}, {"inputSchema", schema(props, req)},
+                       {"annotations", QJsonObject{{"readOnlyHint", readOnly}, {"destructiveHint", false}}}};
+  };
+  const QJsonObject project{{"type", "string"}, {"description", "Project name or id"}};
+  return {
+      tool("list_projects", "Every project: name, id, Private or Connectable, and how many agent connections it has.", {}, {}, true),
+      tool("create_project", "Create a project (it starts Private).",
+           {{"name", QJsonObject{{"type", "string"}, {"description", "Its name"}}}}, {"name"}, false),
+      tool("set_project_access", "Make a project Connectable (agents with a connection may use it) or Private (every agent refused).",
+           {{"project", project}, {"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"private", "connectable"}}}}},
+           {"project", "mode"}, false),
+      tool("create_connection", "Let one agent use one Connectable project. Returns its token once, with the setup for the agent.",
+           {{"project", project},
+            {"label", QJsonObject{{"type", "string"}, {"description", "Who it is for, e.g. \"shrooms-agent-3\""}}},
+            {"access", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"read", "read_write"}}, {"description", "Default read"}}},
+            {"days", QJsonObject{{"type", "integer"}, {"description", "Days until it expires (default 30, 0 = never)"}}}},
+           {"project", "label"}, false),
+      tool("list_connections", "A project's agent connections: id, label, access, expiry, last use, revoked.",
+           {{"project", project}}, {"project"}, true),
+      tool("revoke_connection", "End a connection at once (its log entries stay).",
+           {{"connection", QJsonObject{{"type", "string"}, {"description", "Connection id from list_connections"}}}},
+           {"connection"}, false),
+      tool("access_log", "What agents did in a project, newest first.",
+           {{"project", project}, {"limit", QJsonObject{{"type", "integer"}, {"description", "1 to 500, default 50"}}}},
+           {"project"}, true),
+  };
+}
+
+QString when(int64_t ms) {
+  return QDateTime::fromMSecsSinceEpoch(ms).toString(Qt::ISODate);
+}
+
+}  // namespace
+
+QByteArray McpEngine::handleOwner(const QJsonObject& req, const QJsonValue& id, McpSession& session) {
+  const std::string method = s(req.value("method").toString());
+  try {
+    if (store_.get_setting("owner_key_hash").value_or("") != session.ownerHash) {
+      session.closeAfterReply = true;
+      return rpcError(id, -32001, QStringLiteral("The owner key was replaced: connect again with the new one."));
+    }
+    if (method == "ping") return rpcResult(id, {});
+    if (method == "initialize") {
+      const QString asked = req.value("params").toObject().value("protocolVersion").toString();
+      QString version = QString::fromLatin1(kVersions[0]);
+      for (const char* v : kVersions)
+        if (asked == QLatin1String(v)) version = asked;
+      session.initialized = true;
+      return rpcResult(id, {{"protocolVersion", version},
+                            {"capabilities", QJsonObject{{"tools", QJsonObject{{"listChanged", false}}}}},
+                            {"serverInfo", QJsonObject{{"name", "locobrain-owner"}, {"version", LOCOBRAIN_VERSION}}},
+                            {"instructions", QStringLiteral("You hold LocoBrain's owner key: you manage projects and agent connections. "
+                                                            "You can't read a project's memory here; create a connection for that.")}});
+    }
+    if (method == "tools/list") return rpcResult(id, {{"tools", ownerToolList()}});
+    if (method != "tools/call") return rpcError(id, -32601, QStringLiteral("Method not found"));
+
+    const QJsonObject params = req.value("params").toObject();
+    const std::string tool = s(params.value("name").toString());
+    const QJsonObject args = params.value("arguments").toObject();
+    auto error = [&](const QString& why) { return rpcResult(id, textResult(why, true)); };
+    auto findProject = [&](const std::string& ref) -> std::optional<lc::Project> {
+      if (ref.empty()) return std::nullopt;
+      std::optional<lc::Project> byName;
+      for (const auto& p : store_.list_projects()) {
+        if (p.id == ref) return p;
+        if (lower(p.name) == lower(ref)) {
+          if (byName) return std::nullopt;   // two projects of that name: use the id
+          byName = p;
+        }
+      }
+      return byName;
+    };
+    auto log = [&](const std::string& projectId, const std::string& action, const std::string& detail) {
+      lc::log_access(store_, projectId, std::nullopt, "owner", action, detail, "ok");
+    };
+
+    if (tool == "list_projects") {
+      QString out;
+      for (const auto& p : store_.list_projects()) {
+        int live = 0;
+        for (const auto& c : lc::list_connections(store_, p.id)) if (!c.revoked_at) ++live;
+        out += QStringLiteral("- %1 · id %2 · %3 · %4 connection(s)\n")
+                   .arg(q(p.name), q(p.id), q(p.privacy_mode)).arg(live);
+      }
+      return rpcResult(id, textResult(out.isEmpty() ? QStringLiteral("No projects yet.") : out.trimmed()));
+    }
+    if (tool == "create_project") {
+      const std::string name = argString(args, "name");
+      if (name.empty()) return error(QStringLiteral("Give the project a name."));
+      const auto p = store_.create_project(name);
+      log(p.id, "owner:create_project", name);
+      return rpcResult(id, textResult(QStringLiteral("Created \"%1\" (id %2). It is Private: use set_project_access to let agents in.")
+                                          .arg(q(p.name), q(p.id))));
+    }
+    if (tool == "set_project_access") {
+      const auto p = findProject(argString(args, "project"));
+      if (!p) return error(QStringLiteral("No such project (or two share that name: use its id)."));
+      const std::string mode = argString(args, "mode");
+      if (mode != "private" && mode != "connectable") return error(QStringLiteral("mode is private or connectable."));
+      store_.set_project_privacy(p->id, mode);
+      log(p->id, "owner:set_project_access", mode);
+      return rpcResult(id, textResult(QStringLiteral("\"%1\" is now %2.").arg(q(p->name), q(mode))));
+    }
+    if (tool == "create_connection") {
+      const auto p = findProject(argString(args, "project"));
+      if (!p) return error(QStringLiteral("No such project (or two share that name: use its id)."));
+      std::string access = argString(args, "access");
+      if (access.empty() || access == "read") access = "read";
+      const int days = argInt(args, "days", 30, 0, 3650);
+      std::optional<int64_t> expires;
+      if (days > 0) expires = store_.now() + static_cast<int64_t>(days) * 86400000LL;
+      const auto made = lc::create_connection(store_, p->id, argString(args, "label"), access, expires);
+      log(p->id, "owner:create_connection", made.connection.label + " (" + access + ")");
+      QString out = QStringLiteral("Connection %1 for \"%2\" on \"%3\" (%4%5).\n\nToken (shown once): %6\n")
+                        .arg(q(made.connection.id), q(made.connection.label), q(p->name), q(access))
+                        .arg(expires ? QStringLiteral(", until ") + when(*expires) : QStringLiteral(", no expiry"))
+                        .arg(q(made.token));
+      if (!helper_.empty() && !socket_.empty())
+        out += QStringLiteral("\nAgent setup: run %1 --socket %2 --project %3 with LOCOBRAIN_TOKEN set to the token "
+                              "(in the agent's environment, never on its command line).")
+                   .arg(q(helper_), q(socket_), q(p->name));
+      return rpcResult(id, textResult(out.trimmed()));
+    }
+    if (tool == "list_connections") {
+      const auto p = findProject(argString(args, "project"));
+      if (!p) return error(QStringLiteral("No such project (or two share that name: use its id)."));
+      QString out;
+      for (const auto& c : lc::list_connections(store_, p->id)) {
+        out += QStringLiteral("- %1 · %2 · %3 · %4 · %5%6\n")
+                   .arg(q(c.id), q(c.label), q(c.access))
+                   .arg(c.expires_at ? QStringLiteral("until ") + when(*c.expires_at) : QStringLiteral("no expiry"))
+                   .arg(c.last_used_at ? QStringLiteral("last used ") + when(*c.last_used_at) : QStringLiteral("never used"))
+                   .arg(c.revoked_at ? QStringLiteral(" · REVOKED") : QString());
+      }
+      return rpcResult(id, textResult(out.isEmpty() ? QStringLiteral("No connections.") : out.trimmed()));
+    }
+    if (tool == "revoke_connection") {
+      const auto c = lc::get_connection(store_, argString(args, "connection"));
+      if (!c) return error(QStringLiteral("No such connection."));
+      lc::revoke_connection(store_, c->id);
+      log(c->project_id, "owner:revoke_connection", c->label);
+      return rpcResult(id, textResult(QStringLiteral("Revoked %1 (\"%2\"). Its agent is refused from its next call.").arg(q(c->id), q(c->label))));
+    }
+    if (tool == "access_log") {
+      const auto p = findProject(argString(args, "project"));
+      if (!p) return error(QStringLiteral("No such project (or two share that name: use its id)."));
+      const int limit = argInt(args, "limit", 50, 1, 500);
+      QString out;
+      for (const auto& e : lc::list_access(store_, p->id, static_cast<size_t>(limit))) {
+        out += QStringLiteral("- %1 · %2 · %3 · %4%5\n")
+                   .arg(when(e.at), q(e.label), q(e.action), q(e.outcome))
+                   .arg(e.detail.empty() ? QString() : QStringLiteral(" · \"") + clipped(e.detail, 120) + QStringLiteral("\""));
+      }
+      return rpcResult(id, textResult(out.isEmpty() ? QStringLiteral("Nothing logged.") : out.trimmed()));
+    }
+    return rpcError(id, -32602, QStringLiteral("Unknown tool"));
+  } catch (const lc::StoreError& e) {
+    return rpcResult(id, textResult(q(e.what()), true));
+  } catch (const std::exception&) {
+    return rpcResult(id, textResult(QStringLiteral("LocoBrain couldn't do that right now."), true));
+  }
+}
+

@@ -312,6 +312,11 @@ std::string LocobrainCoreImpl::clearAccessLog(const std::string& projectId) {
     return onEngine(engine_, [&] { return engine_->clearAccessLog(q(projectId)).toStdString(); });
 }
 
+std::string LocobrainCoreImpl::rotateOwnerKey() {
+    LB_GUARD();
+    return onEngine(engine_, [&] { return engine_->rotateOwnerKey().toStdString(); });
+}
+
 std::string LocobrainCoreImpl::windowClosed() {
     LB_GUARD();
     return onEngine(engine_, [&] { return engine_->windowClosed().toStdString(); });

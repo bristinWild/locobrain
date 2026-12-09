@@ -61,6 +61,7 @@ public:
   QString enableEncryption(QString passphrase) override;
   QString changePassphrase(QString current, QString next) override;
   QString lockNow() override;
+  QString rotateOwnerKey() override;
   QString checkBackup() override;
   QString backupNow() override;
   QString restoreBackup(QString passphrase) override;
