@@ -62,15 +62,11 @@ void LocobrainBackend::onContextReady() {
 }
 
 LogosShutdown LocobrainBackend::aboutToUnload() {
-  // The core keeps running after the window closes, so it must be told to
-  // forget the passphrase. Stop a running answer first: lockNow refuses while
-  // one is being written. Best effort, short deadlines.
-  auto& core = modules().locobrain_core;
-  logos::CallError e1, e2, e3;
-  core.stopAnswer(&e1, Timeout(2000));
-  core.cancelImport(&e2, Timeout(2000));
-  core.lockNow(&e3, Timeout(3000));
-  std::cerr << "[locobrain] window closed: " << (e3.ok() ? "asked the core to lock" : "core not reached") << std::endl;
+  // The core keeps running after the window closes: it locks unless the
+  // owner's passphrase file unlocked it (then agents keep working).
+  logos::CallError err;
+  modules().locobrain_core.windowClosed(&err, Timeout(5000));
+  std::cerr << "[locobrain] window closed" << (err.ok() ? "" : ": core not reached") << std::endl;
   return LogosShutdown::Synchronous;
 }
 
@@ -109,6 +105,7 @@ void LocobrainBackend::applyProp(const QString& name, const QString& v) {
   else if (name == QLatin1String("dataPath")) setDataPath(v);
   else if (name == QLatin1String("encrypted")) setEncrypted(v == QLatin1String("true"));
   else if (name == QLatin1String("locked")) setLocked(v == QLatin1String("true"));
+  else if (name == QLatin1String("unattended")) setUnattended(v == QLatin1String("true"));
   else if (name == QLatin1String("projectsJson")) setProjectsJson(v);
   else if (name == QLatin1String("defaultModel")) setDefaultModel(v);
   else if (name == QLatin1String("theme")) setTheme(v);

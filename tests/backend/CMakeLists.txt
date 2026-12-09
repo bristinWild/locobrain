@@ -19,3 +19,7 @@ target_link_libraries(gateway_test PRIVATE Qt6::Core)
 add_executable(data_location_test data_location_test.cpp ${REPO}/core/src/data_location.cpp)
 target_include_directories(data_location_test PRIVATE ${REPO}/core/src)
 target_link_libraries(data_location_test PRIVATE Qt6::Core locobrain_core)
+
+add_executable(server_settings_test server_settings_test.cpp ${REPO}/core/src/server_settings.cpp)
+target_include_directories(server_settings_test PRIVATE ${REPO}/core/src)
+target_link_libraries(server_settings_test PRIVATE Qt6::Core)

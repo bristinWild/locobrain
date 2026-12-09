@@ -26,6 +26,8 @@ class EngineProps {
   void setEncrypted(bool v) { if (encrypted_ == v) return; encrypted_ = v; if (onChanged) onChanged("encrypted"); }
   bool locked() const { return locked_; }
   void setLocked(bool v) { if (locked_ == v) return; locked_ = v; if (onChanged) onChanged("locked"); }
+  bool unattended() const { return unattended_; }
+  void setUnattended(bool v) { if (unattended_ == v) return; unattended_ = v; if (onChanged) onChanged("unattended"); }
   QString projectsJson() const { return projectsJson_; }
   void setProjectsJson(const QString& v) { if (projectsJson_ == v) return; projectsJson_ = v; if (onChanged) onChanged("projectsJson"); }
   QString defaultModel() const { return defaultModel_; }
@@ -48,7 +50,7 @@ class EngineProps {
   void setAgentJson(const QString& v) { if (agentJson_ == v) return; agentJson_ = v; if (onChanged) onChanged("agentJson"); }
 
   static const char* const* propNames() {
-    static const char* const names[] = {"appVersion", "ready", "status", "dataPath", "encrypted", "locked", "projectsJson", "defaultModel", "theme", "gatewayJson", "streamJson", "importJson", "embedJson", "learnJson", "backupJson", "agentJson", nullptr};
+    static const char* const names[] = {"appVersion", "ready", "status", "dataPath", "encrypted", "locked", "unattended", "projectsJson", "defaultModel", "theme", "gatewayJson", "streamJson", "importJson", "embedJson", "learnJson", "backupJson", "agentJson", nullptr};
     return names;
   }
 
@@ -60,6 +62,7 @@ class EngineProps {
     if (name == QLatin1String("dataPath")) return dataPath_;
     if (name == QLatin1String("encrypted")) return encrypted_ ? QStringLiteral("true") : QStringLiteral("false");
     if (name == QLatin1String("locked")) return locked_ ? QStringLiteral("true") : QStringLiteral("false");
+    if (name == QLatin1String("unattended")) return unattended_ ? QStringLiteral("true") : QStringLiteral("false");
     if (name == QLatin1String("projectsJson")) return projectsJson_;
     if (name == QLatin1String("defaultModel")) return defaultModel_;
     if (name == QLatin1String("theme")) return theme_;
@@ -80,6 +83,7 @@ class EngineProps {
   QString dataPath_ = QStringLiteral("");
   bool encrypted_ = false;
   bool locked_ = false;
+  bool unattended_ = false;
   QString projectsJson_ = QStringLiteral("[]");
   QString defaultModel_ = QStringLiteral("");
   QString theme_ = QStringLiteral("light");

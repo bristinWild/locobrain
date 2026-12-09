@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 #include "locobrain_core/text.h"
 
@@ -328,9 +329,26 @@ std::string base_name(const std::string& model) {
 
 }  // namespace
 
+namespace {
+std::mutex g_address_mx;
+std::string g_address;   // from the settings file; "" = not set
+}  // namespace
+
+void set_ollama_address(const std::string& address) {
+  std::lock_guard<std::mutex> lock(g_address_mx);
+  g_address = trim(address);
+}
+
 std::string ollama_address() {
-  const char* env = std::getenv("OLLAMA_HOST");
-  std::string v = env ? trim(env) : "";
+  std::string v;
+  {
+    std::lock_guard<std::mutex> lock(g_address_mx);
+    v = g_address;
+  }
+  if (v.empty()) {
+    const char* env = std::getenv("OLLAMA_HOST");
+    v = env ? trim(env) : "";
+  }
   if (starts_with(v, "http://")) v = v.substr(7);
   while (!v.empty() && v.back() == '/') v.pop_back();
   if (v.empty()) return "127.0.0.1:11434";

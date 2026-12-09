@@ -36,6 +36,8 @@ logos_module(
         src/logos_storage_transport.cpp
         src/data_location.h
         src/data_location.cpp
+        src/server_settings.h
+        src/server_settings.cpp
         src/backup.h
         src/backup.cpp
         src/mcp.h

@@ -72,6 +72,9 @@ public:
     std::string listAccess(const std::string& projectId);
     std::string clearAccessLog(const std::string& projectId);
 
+    /// The app's window closed: lock, unless a passphrase file unlocked it.
+    std::string windowClosed();
+
     /// One property of the engine as text ("true"/"false" for booleans).
     std::string prop(const std::string& name);
 

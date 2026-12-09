@@ -81,6 +81,9 @@ public:
   QString enableEncryption(QString passphrase);
   QString changePassphrase(QString current, QString next);
   QString lockNow();
+  // The app's window closed: lock, unless the passphrase file unlocked it
+  // (then it stays open without a window). Not part of the .rep.
+  QString windowClosed();
   QString checkBackup();
   QString setProjectPrivacy(QString projectId, QString mode);
   QString createConnection(QString projectId, QString label, QString access, int days);

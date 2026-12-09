@@ -7,10 +7,7 @@
   "category": "productivity",
   "description": "LocoBrain's memory, chats and agent door, running with or without a window. Installed with the LocoBrain app.",
   "main": "locobrain_core_plugin",
-  "dependencies": [
-    "ai_gateway_core",
-    "storage_module"
-  ],
+  "dependencies": [],
   "nix": {
     "packages": {
       "build": [
@@ -38,5 +35,9 @@
     "storage_module": {
       "file": "contracts/storage_module.lidl"
     }
-  }
+  },
+  "optional_dependencies": [
+    "ai_gateway_core",
+    "storage_module"
+  ]
 }

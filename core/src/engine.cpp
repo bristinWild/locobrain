@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "server_settings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -19,6 +20,7 @@
 
 #include "backup.h"
 #include "logos_module_context.h"
+#include "locobrain_core/ollama.h"
 #include "data_location.h"
 #include "gateway.h"
 #include "logos_gateway_transport.h"
@@ -231,9 +233,30 @@ void Engine::openStore(const QString& dir) {
   dataPath_ = QDir(dir).filePath(QStringLiteral("locobrain.sqlite3"));
   setDataPath(dataPath_);
 
-  // 2.4: an encrypted file stays shut until the view sends the passphrase.
+  // 0.4.0: settings for running without a window (server.json, optional).
+  const auto server = server_settings::load(dir);
+  if (!server.error.isEmpty()) std::cerr << "[locobrain] " << server.error.toStdString() << ": ignored" << std::endl;
+  if (!server.ollama.isEmpty()) {
+    locobrain_core::set_ollama_address(server.ollama.toStdString());
+    std::cerr << "[locobrain] Ollama address from server.json: " << locobrain_core::ollama_address() << std::endl;
+  }
+
+  // 2.4: an encrypted file stays shut until the view sends the passphrase,
+  // or (0.4.0) the owner's passphrase file opens it.
   const bool fileEncrypted = locobrain_core::inspect_db_file(dataPath_.toStdString()) == locobrain_core::DbFile::Encrypted;
   setEncrypted(fileEncrypted);
+  setUnattended(false);
+  if (fileEncrypted && dbKey_.empty() && !server.passphraseFile.isEmpty()) {
+    QString why;
+    const QString pass = server_settings::readPassphrase(server.passphraseFile, &why);
+    if (pass.isEmpty()) {
+      std::cerr << "[locobrain] not unlocking at start: " << why.toStdString() << std::endl;
+    } else {
+      dbKey_ = pass.toStdString();
+      setUnattended(true);
+      std::cerr << "[locobrain] unlocking with the passphrase file" << std::endl;
+    }
+  }
   if (fileEncrypted && dbKey_.empty()) {
     setLocked(true);
     setReady(false);
@@ -265,6 +288,7 @@ void Engine::openStore(const QString& dir) {
   } catch (const locobrain_core::DbLocked&) {
     store_.reset();
     wipeKey();
+    setUnattended(false);
     setLocked(true);
     setReady(false);
     setStatus(QStringLiteral("Locked"));
@@ -428,6 +452,15 @@ QString Engine::changePassphrase(QString current, QString next) {
   return ok();
 }
 
+QString Engine::windowClosed() {
+  // With a passphrase file the owner chose to stay open without a window
+  // (a server, or agents working while the app is closed).
+  if (unattended() || !encrypted() || !store_) return ok();
+  if (answerBusy()) stopAnswer();
+  if (importRunning_) cancelImport();
+  return lockNow();
+}
+
 QString Engine::lockNow() {
   if (!encrypted()) return fail(QStringLiteral("Turn on encryption first."));
   if (!store_) return ok();
@@ -436,6 +469,7 @@ QString Engine::lockNow() {
     return fail(QStringLiteral("A backup is running. Wait for it to finish."));
   closeStore();
   wipeKey();
+  setUnattended(false);
   setLocked(true);
   setStatus(QStringLiteral("Locked"));
   setProjectsJson(QStringLiteral("[]"));

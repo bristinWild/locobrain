@@ -53,7 +53,9 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true; wrapMode: Text.Wrap
-            text: card.store.encrypted
+            text: card.store.encrypted && card.store.unattended
+                  ? "Everything LocoBrain keeps is encrypted on this device. It was opened at start with the passphrase file named in server.json, so it stays open for agents when this window closes. Lock now closes it until you type the passphrase."
+                  : card.store.encrypted
                   ? "Everything LocoBrain keeps (chats, notes, passages, remembered facts) is encrypted on this device. You enter the passphrase each time LocoBrain starts."
                   : "Encrypt everything LocoBrain keeps on this device with a passphrase. Anyone who copies the file without the passphrase sees nothing readable."
             color: card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 13

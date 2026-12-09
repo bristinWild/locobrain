@@ -31,6 +31,10 @@ struct HttpReply {
 // "host:port" with host 127.0.0.1 or ::1.
 std::string ollama_address();
 
+// 0.4.0: an address from the server settings file, used before OLLAMA_HOST.
+// The same rule applies: only this computer (loopback); anything else is ignored.
+void set_ollama_address(const std::string& address);
+
 // One HTTP request to a loopback address ("127.0.0.1:11434" or "[::1]:11434").
 // Any other host is refused without connecting. `cancel`, if given, is
 // checked every 100 ms: setting it ends the request ("cancelled").

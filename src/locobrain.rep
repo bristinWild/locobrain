@@ -45,6 +45,9 @@ class Locobrain
     // an unlock screen until unlock() succeeds.
     PROP(bool encrypted=false READONLY)
     PROP(bool locked=false READONLY)
+    // 0.4.0: unlocked at start from the owner's passphrase file (server.json);
+    // closing the window then leaves it open for agents.
+    PROP(bool unattended=false READONLY)
 
     // First call the view makes once its replica is connected:
     //   {"ok": true, "version": "0.1.0", "ready": true, "status": "Ready",

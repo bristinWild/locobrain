@@ -22,6 +22,8 @@ QtObject {
     // 2.4: the database is encrypted; locked until the passphrase is given.
     readonly property bool encrypted: viewReady && backend !== null && !!backend.encrypted
     readonly property bool locked: viewReady && backend !== null && !!backend.locked
+    // 0.4.0: opened at start by the owner's passphrase file.
+    readonly property bool unattended: viewReady && backend !== null && !!backend.unattended
     readonly property string dataPath: backend ? String(backend.dataPath || "") : ""
     readonly property var projects: {
         var v = parse(backend ? backend.projectsJson : "[]")

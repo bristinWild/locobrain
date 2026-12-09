@@ -58,6 +58,7 @@ module locobrain_core {
   method removeConnection(connectionId: tstr) -> tstr
   method listAccess(projectId: tstr) -> tstr
   method clearAccessLog(projectId: tstr) -> tstr
+  method windowClosed() -> tstr
   method prop(name: tstr) -> tstr
   method snapshot() -> tstr
 
