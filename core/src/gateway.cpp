@@ -1,5 +1,7 @@
 #include "gateway.h"
 
+#include <algorithm>
+
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QPointer>
@@ -81,7 +83,16 @@ bool Gateway::hasLocalModel(const QString& id) const {
 void Gateway::onModelsChanged() { check(false); }
 
 void Gateway::scheduleRecheck() {
-  recheck_.start(state_ == QLatin1String("ready") ? recheckReadyMs : recheckNotReadyMs);
+  if (state_ == QLatin1String("ready")) {
+    missingStreak_ = 0;
+    recheck_.start(recheckReadyMs);
+  } else if (state_ == QLatin1String("missing")) {
+    const int shift = std::min(missingStreak_++, 6);
+    recheck_.start(std::min<qint64>(qint64(recheckNotReadyMs) << shift, recheckMissingMaxMs));
+  } else {
+    missingStreak_ = 0;
+    recheck_.start(recheckNotReadyMs);
+  }
 }
 
 void Gateway::check(bool manual) {

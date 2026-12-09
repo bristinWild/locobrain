@@ -315,14 +315,22 @@ void Engine::start(LogosModuleContext* ctx) {
   transport_.reset(transport);
   startBackup(new LogosStorageTransport(ctx_, this));
   // AI Gateway's events reach us on the host's thread; handle them on ours.
-  subscribeGatewayEvents(
-      *ctx_,
-      [this](const QString& watchId) {
-        QMetaObject::invokeMethod(this, [this, watchId] { if (gateway_) gateway_->onJobUpdate(watchId); }, Qt::QueuedConnection);
-      },
-      [this] {
-        QMetaObject::invokeMethod(this, [this] { if (gateway_) gateway_->onModelsChanged(); }, Qt::QueuedConnection);
-      });
+  // Subscribe once AI Gateway has answered: on a server without it, a waiting
+  // subscription would warn in the log every few seconds forever.
+  QObject::connect(gateway_.get(), &Gateway::statusChanged, this, [this](const QJsonObject&) {
+    if (gatewaySubscribed_ || !gateway_) return;
+    const QString st = gateway_->state();
+    if (st == QLatin1String("checking") || st == QLatin1String("missing")) return;
+    gatewaySubscribed_ = true;
+    subscribeGatewayEvents(
+        *ctx_,
+        [this](const QString& watchId) {
+          QMetaObject::invokeMethod(this, [this, watchId] { if (gateway_) gateway_->onJobUpdate(watchId); }, Qt::QueuedConnection);
+        },
+        [this] {
+          QMetaObject::invokeMethod(this, [this] { if (gateway_) gateway_->onModelsChanged(); }, Qt::QueuedConnection);
+        });
+  });
   std::cerr << "[locobrain] started (" << locobrain_core::engine_name() << ")" << std::endl;
 }
 

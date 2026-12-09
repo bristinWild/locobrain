@@ -72,6 +72,10 @@ public:
   int watchdogMs = 10000;
   int recheckNotReadyMs = 5000;
   int recheckReadyMs = 60000;
+  // While AI Gateway isn't there at all, wait longer each time (doubling up
+  // to this): a call to a missing module costs a few seconds and logs a
+  // warning, and on a server it may never be installed.
+  int recheckMissingMaxMs = 300000;
   qint64 refreshEveryMs = 20000;
 
 signals:
@@ -90,6 +94,7 @@ private:
   GatewayTransport* transport_;
   // status
   QString state_ = QStringLiteral("checking");
+  int missingStreak_ = 0;   // checks in a row that found no AI Gateway
   QJsonArray models_;
   int remote_ = 0;
   int connectors_ = -1;

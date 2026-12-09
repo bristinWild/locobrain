@@ -208,6 +208,7 @@ private:
 
   std::unique_ptr<locobrain_core::Store> store_;
   QString dataPath_;
+  bool gatewaySubscribed_ = false;  // AI Gateway events subscribed (once it answered)
   QString dir_;                  // the data folder
   std::string dbKey_;            // the passphrase while unlocked ("" = not encrypted or locked)
   std::unique_ptr<GatewayTransport> transport_;   // the real one (owned) when hosted
