@@ -10,7 +10,7 @@ build="$here/build/core-tests"
 configure_and_run() {
   set -euo pipefail   # functions run in a fresh bash under nix shell: re-arm
   rm -f "$build/locobrain_core_tests"
-  cmake -S "$here/lib/locobrain_core" -B "$build" -DLOCOBRAIN_CORE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug "$@"
+  cmake -S "$here/core/lib/locobrain_core" -B "$build" -DLOCOBRAIN_CORE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug "$@"
   cmake --build "$build" --parallel
   "$build/locobrain_core_tests"
 }

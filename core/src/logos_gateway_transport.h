@@ -17,7 +17,8 @@ class QObject;
 class LogosGatewayTransport : public GatewayTransport {
 public:
   // `owner` is the backend: replies are delivered on its thread.
-  explicit LogosGatewayTransport(LogosModuleContext* owner);
+  // `thread` is the Engine: replies are delivered on its thread.
+  LogosGatewayTransport(LogosModuleContext* ctx, QObject* thread);
   void call(const QString& method, const QStringList& args, int timeoutMs, Done done) override;
 
 private:

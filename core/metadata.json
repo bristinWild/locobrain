@@ -1,18 +1,27 @@
 {
   "name": "locobrain_core",
   "display_name": "LocoBrain Core",
-  "version": "0.0.1",
+  "version": "0.3.5",
   "type": "core",
   "interface": "universal",
   "category": "productivity",
-  "description": "LocoBrain's memory and agent door, as a module that runs with or without a window. Skeleton: proves the split before the engine moves in.",
+  "description": "LocoBrain's memory, chats and agent door, running with or without a window. Installed with the LocoBrain app.",
   "main": "locobrain_core_plugin",
-  "dependencies": [],
-
+  "dependencies": [
+    "ai_gateway_core",
+    "storage_module"
+  ],
   "nix": {
     "packages": {
-      "build": [],
-      "runtime": []
+      "build": [
+        "sqlcipher",
+        "openssl"
+      ],
+      "runtime": [
+        "sqlcipher",
+        "openssl",
+        "nlohmann_json"
+      ]
     },
     "external_libraries": [],
     "cmake": {
@@ -20,6 +29,14 @@
       "extra_sources": [],
       "extra_include_dirs": [],
       "extra_link_libraries": []
+    }
+  },
+  "dependency_overrides": {
+    "ai_gateway_core": {
+      "file": "contracts/ai_gateway_core.lidl"
+    },
+    "storage_module": {
+      "file": "contracts/storage_module.lidl"
     }
   }
 }

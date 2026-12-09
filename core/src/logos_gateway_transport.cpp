@@ -4,7 +4,6 @@
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
-#include <QVariantList>
 
 #include "logos_module_context.h"
 #include "logos_sdk.h"   // generated: LogosModules with ai_gateway_core
@@ -18,10 +17,12 @@ QString errorText(const logos::CallError& e) {
   return t;
 }
 
+std::string s(const QString& q) { return q.toStdString(); }
+
 }  // namespace
 
-LogosGatewayTransport::LogosGatewayTransport(LogosModuleContext* owner)
-    : ctx_(owner), thread_(dynamic_cast<QObject*>(owner)) {}
+LogosGatewayTransport::LogosGatewayTransport(LogosModuleContext* ctx, QObject* thread)
+    : ctx_(ctx), thread_(thread) {}
 
 void LogosGatewayTransport::call(const QString& method, const QStringList& args, int timeoutMs, Done done) {
   // Deliver every reply on the backend's thread, exactly once.
@@ -30,17 +31,19 @@ void LogosGatewayTransport::call(const QString& method, const QStringList& args,
     if (!target) return;
     QMetaObject::invokeMethod(target.data(), [done, ok, value, error] { done(ok, value, error); }, Qt::QueuedConnection);
   };
-  auto cb = [deliver](logos::AsyncResult<QString> r) { deliver(r.ok(), r.value, errorText(r.error)); };
-  const Timeout t(timeoutMs);
+  auto cb = [deliver](logos::AsyncResult<std::string> r) {
+    deliver(r.ok(), QString::fromStdString(r.value), errorText(r.error));
+  };
+  const int t = timeoutMs;
   auto& gw = ctx_->modules().ai_gateway_core;
 
   if (method == QLatin1String("models")) gw.modelsAsyncResult(cb, t);
   else if (method == QLatin1String("connectors")) gw.connectorsAsyncResult(cb, t);
   else if (method == QLatin1String("settings")) gw.settingsAsyncResult(cb, t);
   else if (method == QLatin1String("refreshModels")) gw.refreshModelsAsyncResult(cb, t);
-  else if (method == QLatin1String("chat")) gw.chatAsyncResult(args.value(0), args.value(1), cb, t);
-  else if (method == QLatin1String("job")) gw.jobAsyncResult(args.value(0), cb, t);
-  else if (method == QLatin1String("cancel")) gw.cancelAsyncResult(args.value(0), cb, t);
+  else if (method == QLatin1String("chat")) gw.chatAsyncResult(s(args.value(0)), s(args.value(1)), cb, t);
+  else if (method == QLatin1String("job")) gw.jobAsyncResult(s(args.value(0)), cb, t);
+  else if (method == QLatin1String("cancel")) gw.cancelAsyncResult(s(args.value(0)), cb, t);
   else deliver(false, QString(), QStringLiteral("unknown method ") + method);
 }
 
@@ -48,9 +51,10 @@ void subscribeGatewayEvents(LogosModuleContext& ctx, std::function<void(const QS
                             std::function<void()> onModelsChanged) {
   auto& gw = ctx.modules().ai_gateway_core;
   // Events carry no text (any module can see them): jobUpdate says "this
-  // watch changed", so the Gateway polls job() at once.
-  gw.on(QStringLiteral("jobUpdate"), [onJobUpdate](const QVariantList& a) {
-    onJobUpdate(a.value(0).toString());
+  // watch changed", so the Gateway polls job() at once. The wrapper keeps the
+  // subscriptions for as long as the module lives.
+  gw.onJobUpdate([onJobUpdate](const std::string& watchId, const std::string&) {
+    onJobUpdate(QString::fromStdString(watchId));
   });
-  gw.on(QStringLiteral("modelsChanged"), [onModelsChanged](const QVariantList&) { onModelsChanged(); });
+  gw.onModelsChanged([onModelsChanged](const std::string&) { onModelsChanged(); });
 }

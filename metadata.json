@@ -17,10 +17,10 @@
   ],
   "dependency_overrides": {
     "ai_gateway_core": {
-      "file": "contracts/ai_gateway_core.lidl"
+      "file": "core/contracts/ai_gateway_core.lidl"
     },
     "storage_module": {
-      "file": "contracts/storage_module.lidl"
+      "file": "core/contracts/storage_module.lidl"
     },
     "locobrain_core": {
       "file": "contracts/locobrain_core.lidl"

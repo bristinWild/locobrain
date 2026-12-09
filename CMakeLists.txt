@@ -12,11 +12,6 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metadata.json" METADATA_JSON)
 string(JSON MODULE_NAME GET ${METADATA_JSON} name)
 string(JSON MODULE_VERSION GET ${METADATA_JSON} version)
 
-# locobrain_core: LocoBrain's own engine (projects, chats, messages, prompt
-# assembly; memory later). No Qt, no Logos SDK, so it is unit-testable on its
-# own (scripts/test-core.sh).
-add_subdirectory(lib/locobrain_core)
-
 # Universal UI module: we write the .rep contract and the *Backend class;
 # REP_FILE runs repc, and the generated *Plugin glue is compiled automatically.
 logos_module(
@@ -25,26 +20,8 @@ logos_module(
     SOURCES
         src/locobrain_backend.h
         src/locobrain_backend.cpp
-        src/gateway.h
-        src/gateway.cpp
-        src/logos_gateway_transport.h
-        src/logos_gateway_transport.cpp
-        src/core_probe.h
-        src/core_probe.cpp
-        src/data_location.h
-        src/data_location.cpp
-        src/backup.h
-        src/backup.cpp
-        src/logos_storage_transport.h
-        src/logos_storage_transport.cpp
-        src/mcp.h
-        src/mcp.cpp
-        src/mcp_server.h
-        src/mcp_server.cpp
     INCLUDE_DIRS
         src
-    LINK_LIBRARIES
-        locobrain_core
 )
 
 # The backend publishes this to the view (Settings shows "LocoBrain 0.1.3").

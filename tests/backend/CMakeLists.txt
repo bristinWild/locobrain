@@ -10,12 +10,12 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core)
 set(REPO ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-add_subdirectory(${REPO}/lib/locobrain_core ${CMAKE_CURRENT_BINARY_DIR}/locobrain_core)
+add_subdirectory(${REPO}/core/lib/locobrain_core ${CMAKE_CURRENT_BINARY_DIR}/locobrain_core)
 
-add_executable(gateway_test gateway_test.cpp ${REPO}/src/gateway.cpp ${REPO}/src/gateway.h)
-target_include_directories(gateway_test PRIVATE ${REPO}/src)
+add_executable(gateway_test gateway_test.cpp ${REPO}/core/src/gateway.cpp ${REPO}/core/src/gateway.h)
+target_include_directories(gateway_test PRIVATE ${REPO}/core/src)
 target_link_libraries(gateway_test PRIVATE Qt6::Core)
 
-add_executable(data_location_test data_location_test.cpp ${REPO}/src/data_location.cpp)
-target_include_directories(data_location_test PRIVATE ${REPO}/src)
+add_executable(data_location_test data_location_test.cpp ${REPO}/core/src/data_location.cpp)
+target_include_directories(data_location_test PRIVATE ${REPO}/core/src)
 target_link_libraries(data_location_test PRIVATE Qt6::Core locobrain_core)

@@ -60,7 +60,7 @@ jobs:
       - name: Markdown renderer (src/qml/markdown.js)
         run: node tests/markdown.test.js
 
-      - name: Engine (lib/locobrain_core)
+      - name: Engine (core/lib/locobrain_core)
         run: scripts/test-core.sh
 
       - name: Backend (AI Gateway client, data folder move)

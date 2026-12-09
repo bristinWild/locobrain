@@ -83,6 +83,9 @@ QtObject {
         if (project && project.defaultModel && hasModel(project.defaultModel)) return project.defaultModel
         if (defaultModel && hasModel(defaultModel)) return defaultModel
         if (gatewayDefaultModel && hasModel(gatewayDefaultModel)) return gatewayDefaultModel
+        // Embedding-only models (nomic-embed-text, ...) can't chat: skip them.
+        for (let i = 0; i < models.length; i++)
+            if (!/embed/i.test(models[i].id)) return models[i].id
         return models.length ? models[0].id : ""
     }
     readonly property string chatModel: modelFor(currentProject)

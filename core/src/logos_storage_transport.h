@@ -13,7 +13,7 @@ class QObject;
 class LogosStorageTransport : public StorageTransport {
 public:
   // `owner` is the backend: replies and events are delivered on its thread.
-  explicit LogosStorageTransport(LogosModuleContext* owner);
+  LogosStorageTransport(LogosModuleContext* ctx, QObject* thread);
   void call(const QString& method, const QVariantList& args, Done done) override;
 
 private:

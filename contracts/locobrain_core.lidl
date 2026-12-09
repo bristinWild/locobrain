@@ -1,13 +1,65 @@
 module locobrain_core {
-  version "0.0.1"
-  description "LocoBrain core: memory and agent door that runs with or without a window. Skeleton."
+  version "0.0.2"
+  description "LocoBrain core: the memory, chats, folder import, meaning search, remembered facts, encryption, backup and the agent door, running with or without a window."
   category "productivity"
   depends []
 
-  method ping() -> tstr
-  method whoCalled() -> tstr
-  method guarded() -> tstr
-  method heartbeat() -> tstr
+  method hello() -> tstr
+  method chooseDefaultModel(model: tstr) -> tstr
+  method chooseTheme(theme: tstr) -> tstr
+  method createProject(name: tstr) -> tstr
+  method renameProject(id: tstr, name: tstr) -> tstr
+  method setProjectInstructions(id: tstr, instructions: tstr) -> tstr
+  method setProjectModel(id: tstr, model: tstr) -> tstr
+  method deleteProject(id: tstr) -> tstr
+  method listConversations(projectId: tstr) -> tstr
+  method createConversation(projectId: tstr) -> tstr
+  method renameConversation(id: tstr, title: tstr) -> tstr
+  method deleteConversation(id: tstr) -> tstr
+  method listMessages(conversationId: tstr) -> tstr
+  method startTurn(conversationId: tstr, text: tstr, model: tstr) -> tstr
+  method retryTurn(assistantMessageId: tstr, model: tstr) -> tstr
+  method stopAnswer() -> tstr
+  method checkGateway() -> tstr
+  method listSources(projectId: tstr) -> tstr
+  method getSource(id: tstr) -> tstr
+  method addNote(projectId: tstr, title: tstr, body: tstr) -> tstr
+  method updateNote(id: tstr, title: tstr, body: tstr) -> tstr
+  method deleteSource(id: tstr) -> tstr
+  method importFolder(projectId: tstr, path: tstr) -> tstr
+  method refreshSource(id: tstr) -> tstr
+  method projectOpened(projectId: tstr) -> tstr
+  method cancelImport() -> tstr
+  method browseFolder(path: tstr) -> tstr
+  method searchMemory(projectId: tstr, query: tstr) -> tstr
+  method checkEmbeddings() -> tstr
+  method listFacts(projectId: tstr) -> tstr
+  method addFact(projectId: tstr, text: tstr) -> tstr
+  method updateFact(id: tstr, text: tstr) -> tstr
+  method setFactStatus(id: tstr, status: tstr) -> tstr
+  method deleteFact(id: tstr) -> tstr
+  method setProjectLearning(projectId: tstr, mode: tstr) -> tstr
+  method memoryMap(projectId: tstr) -> tstr
+  method sourcePassages(sourceId: tstr) -> tstr
+  method unlock(passphrase: tstr) -> tstr
+  method enableEncryption(passphrase: tstr) -> tstr
+  method changePassphrase(current: tstr, next: tstr) -> tstr
+  method lockNow() -> tstr
+  method checkBackup() -> tstr
+  method backupNow() -> tstr
+  method restoreBackup(passphrase: tstr) -> tstr
+  method restoreBackupFrom(cid: tstr, passphrase: tstr) -> tstr
+  method setBackupShare(on: bool) -> tstr
+  method setBackupAuto(on: bool) -> tstr
+  method setProjectPrivacy(projectId: tstr, mode: tstr) -> tstr
+  method createConnection(projectId: tstr, label: tstr, access: tstr, days: int) -> tstr
+  method listConnections(projectId: tstr) -> tstr
+  method revokeConnection(connectionId: tstr) -> tstr
+  method removeConnection(connectionId: tstr) -> tstr
+  method listAccess(projectId: tstr) -> tstr
+  method clearAccessLog(projectId: tstr) -> tstr
+  method prop(name: tstr) -> tstr
+  method snapshot() -> tstr
 
-  event tick(payloadJson: tstr)
+  event changed(name: tstr)
 }
