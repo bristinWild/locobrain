@@ -2,7 +2,9 @@
 // the pre-1.7 database in once.
 #include <QCoreApplication>
 #include <QDir>
+#include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -19,7 +21,10 @@ static int fails = 0;
 
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
-  QTemporaryDir root;
+  QTemporaryDir tmp;
+  // SQLITE_OPEN_NOFOLLOW refuses a path with a symlink anywhere in it, and
+  // macOS's temp folder sits under /var -> /private/var: use the real path.
+  const QDir root(QFileInfo(tmp.path()).canonicalFilePath());
   const QString oldDir = root.filePath("ui-host/module_data/locobrain");
   const QString newDir = root.filePath("persist");
   QDir().mkpath(oldDir);
@@ -38,6 +43,7 @@ int main(int argc, char** argv) {
     // The Store stays open here on purpose: the copy must be consistent anyway.
     auto m = data_location::migrateIfNeeded(newDir, {root.filePath("nothing-here"), oldDir});
     CHECK(m.copied && m.from == oldDir && m.error.isEmpty(), "old database copied from the legacy folder");
+    if (!m.copied) std::printf("     copied=%d from=%s error=%s\n", m.copied, qPrintable(m.from), qPrintable(m.error));
   }
   {
     locobrain_core::Store s((newDir + "/locobrain.sqlite3").toStdString());
@@ -45,7 +51,7 @@ int main(int argc, char** argv) {
     CHECK(projects.size() == 1 && projects[0].name == "Forumer" && projects[0].instructions == "Answer briefly.",
           "projects survive the move");
     CHECK(s.get_setting("theme").value_or("") == "dark", "settings survive the move");
-    CHECK(s.list_conversations(projects[0].id).size() == 1, "chats survive the move");
+    CHECK(!projects.empty() && s.list_conversations(projects[0].id).size() == 1, "chats survive the move");
   }
   CHECK(QFile::exists(oldDir + "/locobrain.sqlite3"), "old database left in place");
   CHECK((QFile::permissions(newDir + "/locobrain.sqlite3") & (QFileDevice::ReadOther | QFileDevice::ReadGroup)) == 0,
@@ -63,6 +69,45 @@ int main(int argc, char** argv) {
     QFile::link(oldDir + "/locobrain.sqlite3", linkDir + "/locobrain.sqlite3");
     auto m = data_location::migrateIfNeeded(fresh, {linkDir});
     CHECK(!m.copied && !QFile::exists(fresh + "/locobrain.sqlite3"), "symlinked database is ignored");
+  }
+  // 0.4.0: the app backend's folders next to the core's, newest first.
+  {
+    const QString md = root.filePath("md/module_data");
+    const QString core = md + "/locobrain_core/c1";
+    const QString older = md + "/locobrain_backend/a1", newer = md + "/locobrain_backend/b2";
+    QDir().mkpath(core);
+    QDir().mkpath(older);
+    QDir().mkpath(newer);
+    QDir().mkpath(md + "/locobrain_backend/empty");
+    // Stands in for an SQLCipher file: no plain header, so it is copied byte for byte.
+    const QByteArray cipher = QByteArray(4096, '\x5a');
+    for (const QString& d : {older, newer}) {
+      QFile f(d + "/locobrain.sqlite3");
+      f.open(QIODevice::WriteOnly);
+      f.write(cipher);
+    }
+    QFile w(newer + "/locobrain.sqlite3-wal");
+    w.open(QIODevice::WriteOnly);
+    w.write("journal");
+    w.close();
+    QFile b(newer + "/backups.json");
+    b.open(QIODevice::WriteOnly);
+    b.write("[]");
+    b.close();
+    QFile old(older + "/locobrain.sqlite3");
+    old.open(QIODevice::ReadWrite);
+    old.setFileTime(QDateTime::currentDateTime().addDays(-1), QFileDevice::FileModificationTime);
+    old.close();
+
+    const QStringList dirs = data_location::appBackendDirs(core);
+    CHECK(dirs.size() == 2 && dirs[0] == newer && dirs[1] == older, "app backend folders found, newest first");
+    auto m = data_location::migrateIfNeeded(core, dirs);
+    QFile got(core + "/locobrain.sqlite3");
+    got.open(QIODevice::ReadOnly);
+    CHECK(m.copied && m.from == newer && got.readAll() == cipher, "encrypted database copied byte for byte");
+    CHECK(QFile::exists(core + "/locobrain.sqlite3-wal"), "its journal comes too");
+    CHECK(QFile::exists(core + "/backups.json"), "backups.json comes with it");
+    CHECK(data_location::appBackendDirs(root.filePath("nowhere/x")).isEmpty(), "no app folder: none listed");
   }
   // Nothing to migrate.
   {

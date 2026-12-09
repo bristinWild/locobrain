@@ -20,5 +20,5 @@ if [ "${LOCOBRAIN_NO_NIX:-}" = "1" ]; then
 else
   export -f run
   nix shell nixpkgs#cmake nixpkgs#qt6.qtbase nixpkgs#pkg-config \
-    --command bash -c 'set -euo pipefail; export CMAKE_PREFIX_PATH="$(nix build --no-link --print-out-paths nixpkgs#qt6.qtbase):$(nix build --no-link --print-out-paths nixpkgs#sqlcipher.dev):$(nix build --no-link --print-out-paths nixpkgs#sqlcipher.out):$(nix build --no-link --print-out-paths nixpkgs#openssl.dev):$(nix build --no-link --print-out-paths nixpkgs#openssl.out)"; run'
+    --command bash -c 'set -euo pipefail; export CMAKE_PREFIX_PATH="$(nix build --no-link --print-out-paths nixpkgs#qt6.qtbase):$(nix build --no-link --print-out-paths nixpkgs#sqlcipher):$(nix build --no-link --print-out-paths nixpkgs#openssl.dev):$(nix build --no-link --print-out-paths nixpkgs#openssl.out)"; run'
 fi

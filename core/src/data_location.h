@@ -25,6 +25,11 @@ QString chooseDir(const QString& persistencePath);
 // Folders an older LocoBrain may have used, most likely first.
 QStringList legacyDirs();
 
+// 0.4.0: the app's backend folders (module_data/locobrain_backend/<instance>)
+// next to the core's folder `dir`, newest database first. Plain or encrypted
+// databases are both copied (encrypted ones byte for byte), with backups.json.
+QStringList appBackendDirs(const QString& dir);
+
 struct Migration {
   bool copied = false;
   QString from;     // folder the database came from

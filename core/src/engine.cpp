@@ -222,10 +222,11 @@ void Engine::openStore(const QString& dir) {
     return;
   }
   QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-  // 1.7: the backend moved to its own data folder; bring the old database once.
-  const auto moved = data_location::migrateIfNeeded(dir, data_location::legacyDirs());
-  if (moved.copied) std::cerr << "[locobrain] database copied from the pre-1.7 folder" << std::endl;
-  else if (!moved.error.isEmpty()) std::cerr << "[locobrain] couldn't copy the pre-1.7 database: " << moved.error.toStdString() << std::endl;
+  // 0.4.0: the engine moved from the app's backend into the core module;
+  // bring its database once (else, as since 1.7, a pre-1.7 one).
+  const auto moved = data_location::migrateIfNeeded(dir, data_location::appBackendDirs(dir) + data_location::legacyDirs());
+  if (moved.copied) std::cerr << "[locobrain] database copied from the app's old folder" << std::endl;
+  else if (!moved.error.isEmpty()) std::cerr << "[locobrain] couldn't copy the old database: " << moved.error.toStdString() << std::endl;
   dir_ = dir;
   dataPath_ = QDir(dir).filePath(QStringLiteral("locobrain.sqlite3"));
   setDataPath(dataPath_);
