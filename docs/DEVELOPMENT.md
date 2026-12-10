@@ -329,46 +329,42 @@ Later phases add tabs to a project: **Memory**, **Sources**, **Connections**. Do
 
 ## 7. Repository layout
 
-Planned; create as each milestone needs it.
+Since 0.4.0 the repository builds two packages: the app (root flake) and its core module (`core/` flake).
 
 ```
 locobrain/
-├── flake.nix, flake.lock, metadata.json     Logos module build (logos-module-builder 0.4.0, pinned)
-├── .github/workflows/ci.yml     tests, .lgx for macOS + Linux, releases (1.7)
-├── CMakeLists.txt
+├── flake.nix, flake.lock, metadata.json     the app (ui_qml, logos-module-builder 0.4.0, pinned)
+├── CMakeLists.txt                           the app's thin backend
+├── .github/workflows/ci.yml     tests, both .lgx for macOS + Linux, releases
 ├── icons/icon.png
-├── README.md                    product design (V1)
+├── README.md                    product design
 ├── docs/
-│   └── DEVELOPMENT.md           this guide
-├── src/
-│   ├── locobrain.rep            backend ↔ view contract
-│   ├── locobrain_backend.{h,cpp}  the backend (a core module since 1.7)
-│   ├── gateway.{h,cpp}          the Model client: the only code that talks to AI Gateway
-│   ├── logos_gateway_transport.{h,cpp}  its link to the real AI Gateway (generated wrapper)
-│   ├── data_location.{h,cpp}    data folder + the one-time move of the pre-1.7 database
-│   └── qml/                     flat folder: the builder's generated qmldir covers it
-│       ├── Main.qml             app shell, dialogs
-│       ├── Store.qml            view-side data layer: backend calls, navigation, chats, answers
-│       ├── Theme.qml            design tokens (§6)
-│       ├── Sidebar.qml, WelcomePage.qml, ProjectPage.qml, ChatPage.qml, SetupPage.qml, SettingsPage.qml
-│       ├── MessageItem.qml, Composer.qml, LogoMark.qml
-│       ├── markdown.js          safe Markdown → rich text + code blocks (1.6)
-│       ├── fonts/               DM Sans, JetBrains Mono (OFL) (1.6)
-│       ├── MemoryCard.qml       the project's memory: sources, import progress, search (2.1)
-│       ├── ImportFolderDialog.qml, NoteDialog.qml, PassageDialog.qml   (2.1)
-│       ├── FactsCard.qml        remembered facts and the learning mode (2.3)
-│       ├── MapPage.qml          the memory map (2.3)
-│       ├── PillButton.qml, ModelPicker.qml, Toast.qml
-│       └── TextPromptDialog.qml, ConfirmDialog.qml
-├── lib/locobrain_core/          C++20 + SQLite; no Qt
-│   ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info, memory, importer, ollama, facts, map
-│   ├── src/
-│   └── tests/
+│   ├── DEVELOPMENT.md           this guide
+│   ├── HEADLESS.md              running the core without a window (servers, owner key, read grants)
+│   └── 0.4.0-plan.md            the 0.4.0 plan and what each step did
 ├── contracts/
-│   └── ai_gateway_core.lidl     AI Gateway core's interface, vendored (1.5)
+│   └── locobrain_core.lidl      the core's interface, vendored for the app
+├── src/                         the app
+│   ├── locobrain.rep            backend ↔ view contract (unchanged by 0.4.0)
+│   ├── locobrain_backend.{h,cpp}  forwards every SLOT to locobrain_core; copies its properties into PROPs
+│   └── qml/                     the view (Main, Store, pages and cards)
+├── core/                        the core module locobrain_core (its own flake, metadata.json, CMakeLists.txt)
+│   ├── contracts/               ai_gateway_core.lidl, storage_module.lidl (vendored, optional dependencies)
+│   ├── src/
+│   │   ├── locobrain_core_impl.{h,cpp}  the module's API: one method per SLOT, caller check, Engine thread
+│   │   ├── engine.{h,cpp}, engine_props.h   the engine (was the app's backend before 0.4.0)
+│   │   ├── gateway.*, logos_gateway_transport.*   AI Gateway client
+│   │   ├── backup.*, logos_storage_transport.*    Logos Storage backups
+│   │   ├── mcp.*, mcp_server.*  the agent door: tools, owner tools, socket
+│   │   ├── data_location.*      data folder + copying an older database in
+│   │   └── server_settings.*    server.json and the passphrase file
+│   └── lib/locobrain_core/      C++20 + SQLite (SQLCipher); no Qt
+│       ├── include/locobrain_core/  db, migrations, store, prompt, turns, text, info, memory, importer, ollama, facts, map, access, crypt
+│       ├── src/
+│       └── tests/
 ├── tests/
 │   ├── markdown.test.js         node tests/markdown.test.js
-│   └── backend/                 gateway + data-folder tests (scripts/test-backend.sh)
+│   └── backend/                 gateway, data folder, server settings (scripts/test-backend.sh)
 └── scripts/
     ├── test-core.sh             build and run locobrain_core tests
     └── test-backend.sh          build and run tests/backend
@@ -476,8 +472,11 @@ nix run                         # run LocoBrain in a standalone Basecamp window
 ./scripts/test-backend.sh       # AI Gateway client + data-folder tests (Qt)
 node tests/markdown.test.js     # safe Markdown tests
 ./scripts/dev-instance.sh       # isolated instance (own LOGOS_USER_DIR)
-nix build .#lgx-portable        # Basecamp package
+nix build .#lgx-portable        # the app's Basecamp package
+nix build ./core#lgx-portable -o result-core   # the core module's package (0.4.0)
 ```
+
+**Since 0.4.0** there are two packages. In Basecamp install the core first, then the app (from the catalog, installing the app pulls the core). The engine's log lines come from `[locobrain_core]`; the app's from `[locobrain_backend]`. Without a window: [HEADLESS.md](HEADLESS.md).
 
 Local model setup for development:
 ```bash
@@ -610,6 +609,15 @@ To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1
 | 2026-12-06 | **1.7: backend runs as a core module** (`"backend": "module"`, builder 0.4.0, `LogosModuleContext`); the Model client moves into it (`src/gateway.*`) | ui-host backends and QML calls into the core are deprecated and removed in the next breaking release; a module backend also gets a host data folder and an unload hook. The vendored LIDL (1.5) gives the typed C++ wrapper that wasn't possible in 1.4 |
 | 2026-12-06 | AI Gateway stays a required `dependency`, not `optional_dependencies` | Required is proven to start AI Gateway's core with LocoBrain in Basecamp 0.4.1; optional ("loaded with this module when installed; never required") would let LocoBrain load without AI Gateway, once a Basecamp is confirmed to honour it |
 | 2026-12-06 | Phase 1 stores data unencrypted (0600 file), encryption arrives in Phase 2 | Key-management choice belongs with the memory work; schema and storage sit behind one interface so the switch is contained |
+| 2026-12-09 | **0.4.0: the engine moves into its own core module `locobrain_core`**; the app's backend forwards each SLOT and copies properties on `changed(name)` events | Agents keep their door when the window closes, and a server can run LocoBrain with no window (#4). The QML and `.rep` stay as they were |
+| 2026-12-09 | The core answers only `locobrain_backend` (`logos::currentCaller()`); its events carry property names, never content | Any module can see events; the memory must not leak through them |
+| 2026-12-10 | First start copies the newest database from `module_data/locobrain_backend/<instance>` (plain with VACUUM INTO, encrypted byte for byte with its -wal) plus `backups.json`; the source opens read-write, never created | A read-only connection can't use a database left with a -wal file |
+| 2026-12-10 | Closing the window locks the core, unless it was unlocked from the passphrase file | Before 0.4.0 closing the app locked it; with a passphrase file the owner chose to stay open |
+| 2026-12-10 | `server.json` (core data folder): `passphraseFile` (ours, not a symlink, 0600/0400), `ollama` (loopback only) | Unattended unlock is a knowing choice; the passphrase never reaches a log |
+| 2026-12-10 | AI Gateway and Storage are `optional_dependencies` of the core (the app still depends on them) | The core loads on a server without them; Basecamp still installs them for the app |
+| 2026-12-10 | AI Gateway checks back off while it's missing (5 s doubling to 5 min); its events are subscribed once it answers | Each call to a missing module costs seconds and a log warning |
+| 2026-12-10 | Owner key: `owner.key` (`lbo_…`, 0600), hash only in the database, on the agent socket; manages, never reads memory | One door to secure; the key is as strong as the passphrase file next to it |
+| 2026-12-10 | Read grants (schema 5): one home project per connection, read-only grants to other Connectable projects with their own expiry; reads logged in the project read | #5; each project's owner sees who read it |
 
 ---
 
@@ -625,12 +633,12 @@ To ship a version: bump `version` in `metadata.json`, commit, then `git tag v0.1
 | Encryption key: passphrase, OS keychain or Keycard? | 2.4 | Leaning OS keychain by default, passphrase optional; Keycard later |
 | Memory capture: automatic with review vs explicit save | 2.3 | Both: per project off / review / automatic, plus "Remember this" |
 | Which small model learns facts best (qwen2.5:3b vs smaller) | 2.3 | Open: try in Basecamp; the checks stop bad facts either way |
-| Can a Basecamp module run in the background and open a socket/port? | Phase 3 | Open |
-| How do Basecamp modules identify callers? | Phase 3 | Open |
+| Can a Basecamp module run in the background and open a socket/port? | Phase 3 | Yes: a core module keeps running after its app closes (0.4.0) |
+| How do Basecamp modules identify callers? | Phase 3 | `logos::currentCaller()` during a call (0.4.0) |
 | logos-module-builder version to pin (Basecamp 0.4.1) | 1.1 | 0.3.2, same as Forumer 0.3.0 (builds for Basecamp 0.4) |
-| Does the core verify `caller`, or can any module claim any name? | Phase 3 | Open |
+| Does the core verify `caller`, or can any module claim any name? | Phase 3 | The host fills it from the caller's auth token; a refusal of another module is still to be seen in practice |
 | Is `ai_gateway_core` running when only LocoBrain is opened (not AI Gateway's app)? | 1.5 | Without a dependency, no (calls answer with Basecamp's own `{"error":"timeout","module":"ai_gateway_core"}`). With the declared dependency (0.1.1), yes: verified in Basecamp 0.4.1 |
 | `LogosUiPluginContext` (ui-host backend) is deprecated: move to `"backend": "module"` + `LogosModuleContext`, which gets a host-provided persistence path | Before 1.7 | Done in 1.7 (LocoBrain 0.1.3); to confirm in Basecamp |
-| Does Basecamp 0.4.1 start `optional_dependencies`? | After 1.7 | Open: would let LocoBrain install without AI Gateway |
+| Does Basecamp 0.4.1 start `optional_dependencies`? | After 1.7 | Builder 0.4.0 and `logosctl` honour them (the core loads without AI Gateway); the app keeps AI Gateway required |
 | Similarity floor for meaning search (0.45 for nomic-embed-text) | 2.2 | Set from experience with nomic; tune with real projects (too high: misses; too low: unrelated passages in the prompt) |
 | Will AI Gateway add embeddings? | Later | If it does, move embeddings to it so all model traffic goes one way; the loopback-only client stays as the fallback |

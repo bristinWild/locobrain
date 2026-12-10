@@ -5,7 +5,7 @@ LocoBrain is a local-first AI memory app for Logos Basecamp. You create projects
 
 Your memory lives on your machine, is encrypted at rest, and never leaves it unless you explicitly choose that.
 
-> Status: design stage (V1 design). This document describes the intended product and architecture. Day-to-day build plan: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Items marked **(verify)** depend on Basecamp details that still need confirming.
+> Status: **0.4.0.** Two packages: the `locobrain` app and its core module `locobrain_core`, which holds the memory and the agent door and also runs without a window (servers: [docs/HEADLESS.md](docs/HEADLESS.md)). This document is the product design; some parts (graph view, sync, sharing) are later versions. Build plan and history: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [docs/0.4.0-plan.md](docs/0.4.0-plan.md). Items marked **(verify)** still need confirming.
 
 ---
 
@@ -78,6 +78,7 @@ The memory browser shows every fact and entity, a simple graph view, the source 
 2. Click **Connect agent**, choose the agent (Claude Code, Shrooms Agents, other MCP client), set **read-only / read-write** and an **expiry**.
 3. Copy the ready-made command and paste it into the agent's setup.
 4. Watch the activity log; revoke the connection at any time.
+5. Optionally let the connection **read other Connectable projects** too, each with its own expiry (its writes stay in its own project).
 
 ### 4.6 Back up and sync
 Encrypt and back up a project to Logos Storage. Restore it on another machine from its content ID with your key. Later: live sync between your own devices over Logos Delivery.
@@ -152,8 +153,8 @@ Encrypts a project snapshot locally, uploads to Logos Storage, records the conte
 
 ### 5.2 Stack
 All backend code is **C++20**, matching the Logos module toolchain (logos-module-builder, Nix, CMake).
-- Engine: `locobrain_core`, a plain C++20 library with no Qt or UI dependency (unit-tested, reusable as a core module later).
-- Basecamp backend and view: Qt / QML, with a Qt Remote Objects (`.rep`) contract between them.
+- Engine: `locobrain_core`, a plain C++20 library with no Qt or UI dependency (unit-tested), inside the **`locobrain_core` core module** (since 0.4.0), which runs with or without a window.
+- Basecamp app: a thin backend that forwards to the core module, and the QML view, with a Qt Remote Objects (`.rep`) contract between them.
 - Storage: SQLite with `sqlite-vec` (vectors) and FTS5 (keyword search); encryption at rest via SQLCipher or libsodium (decided in Phase 2).
 - JSON: nlohmann/json.
 - Models: AI Gateway (module calls, or its local OpenAI-compatible endpoint); Ollama behind it. If an in-process runtime is ever needed, llama.cpp (C++) fits the stack.
@@ -203,13 +204,15 @@ One local MCP server ships with LocoBrain. Projects are scopes inside it; "conne
 
 ### 8.1 Transport
 **Default: stdio (no network port).**
-The agent launches the bundled helper, which talks to the running LocoBrain core over a Unix socket readable only by the user:
+The agent launches the bundled helper, which talks to the running LocoBrain core over a Unix socket readable only by the user. The token goes in the agent's environment, never on its command line:
 
 ```bash
-claude mcp add forumer-memory -- locobrain-mcp --project forumer --token <TOKEN>
+claude mcp add locobrain-forumer -e LOCOBRAIN_TOKEN=<TOKEN> -- <data folder>/locobrain-mcp --socket <socket> --project Forumer
 ```
 
-**Fallback: HTTP on loopback only** (for agents that only support HTTP MCP):
+LocoBrain shows this command, filled in, when you connect an agent.
+
+**Fallback: HTTP on loopback only** (designed, not built; for agents that only support HTTP MCP):
 - binds to `127.0.0.1`, never `0.0.0.0`
 - requires the bearer token on every request
 - validates the `Origin` header (blocks browser pages / DNS-rebinding attacks on localhost)
@@ -228,12 +231,19 @@ claude mcp add --transport http forumer-memory http://127.0.0.1:7421/mcp/forumer
 ### 8.2 Tools
 | Tool | Access | Description |
 |---|---|---|
-| `recall(query, k?)` | read | Hybrid search over the project; returns facts and passages with source references. |
-| `get_project_context()` | read | A short summary of the project: key entities, recent decisions, conventions. |
-| `list_memories(filter?)` | read | Browse stored facts. |
-| `remember(text, meta?)` | write | Propose a new memory. Lands as a **candidate** attributed to the agent, unless the user allowed auto-accept for that connection. |
+| `recall(query, k?, projects?)` | read | Hybrid search over the project (and any other projects it may read); returns facts and passages with source references and a passage number. |
+| `read_passage(passage, around?)` | read | A passage in full, with the passages around it. |
+| `get_project_context(project?)` | read | The project's instructions, remembered facts and sources, and which other projects this connection may read. |
+| `list_memories(filter?, limit?, project?)` | read | Browse stored facts. |
+| `remember(text)` | write | Propose a new memory in the home project. Lands as a **candidate** attributed to the agent; the user accepts it. |
 
-### 8.3 Remote agents (later)
+### 8.3 Read grants (0.4.0)
+A connection has one home project and may also **read** other Connectable projects, each grant with its own expiry, revocable at any time. Every call checks the grant and the project again; reads are logged in the project that was read, as "agent (from home project)", and that project lists who may read it.
+
+### 8.4 Owner key (0.4.0)
+`owner.key` (mode 0600, in the core's data folder; only its hash is stored) lets a program on this computer manage LocoBrain through the same socket: create projects, make them Connectable, create, list and revoke connections and read grants, read the access log. It can't read memory. See [docs/HEADLESS.md](docs/HEADLESS.md).
+
+### 8.5 Remote agents (later)
 Agents on the user's *other* machines (e.g. via Shrooms Agents) can't reach a local socket. Later versions can carry MCP over Shrooms or Logos Delivery: still peer-to-peer, still no hosting.
 
 ---
@@ -294,6 +304,11 @@ LocoBrain only consumes these through their public interfaces.
 - Share a project with a peer (encrypted to recipient)
 - Richer Cognee-style graph extraction; consolidation improvements
 
+**0.4.0 (done): core module and headless**
+- Engine in its own core module; the app is a thin view
+- Runs without a window (`logosctl`), unlocks from a passphrase file, owner key on the agent socket
+- Read grants: an agent reads other projects, each with its own expiry
+
 **v3: platform**
 - Public in-Basecamp `recall` API for other apps (opt-in)
 - MCP over Shrooms / Delivery for remote agents
@@ -311,10 +326,13 @@ LocoBrain only consumes these through their public interfaces.
 
 ## 14. To verify in Basecamp
 
-- Can a Basecamp module run in the background and open a Unix socket / loopback port, or does it need a helper process?
-- Where should the encrypted DB and the `locobrain-mcp` binary live in Basecamp's install layout (Linux + macOS)?
-- Does AI Gateway expose embeddings? Can it route to remote OpenAI-compatible endpoints?
-- How do Basecamp modules identify callers in inter-module calls?
+Answered in 0.4.0:
+- A core module keeps running after its app's window closes and can hold a Unix socket: the agent door lives in `locobrain_core`.
+- The encrypted database and the `locobrain-mcp` helper live in the core's data folder (`module_data/locobrain_core/<instance>/` in Basecamp, `data/locobrain_core/<instance>/` under `logosctl`).
+- AI Gateway has no embeddings (core 0.1.10): LocoBrain calls Ollama directly, on this computer only.
+- A module learns who called it during the call (`logos::currentCaller()`): the core answers only LocoBrain's own app.
+
+Still open: whether AI Gateway can route to remote OpenAI-compatible endpoints.
 
 ## 15. Non-goals (for now)
 

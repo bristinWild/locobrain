@@ -1,5 +1,5 @@
 module locobrain_core {
-  version "0.0.2"
+  version "0.4.0"
   description "LocoBrain core: the memory, chats, folder import, meaning search, remembered facts, encryption, backup and the agent door, running with or without a window."
   category "productivity"
   depends []
