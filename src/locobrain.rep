@@ -330,6 +330,12 @@ class Locobrain
     SLOT(QString listConnections(QString projectId))
     SLOT(QString revokeConnection(QString connectionId))
     SLOT(QString removeConnection(QString connectionId))
+    // 0.4.0 read grants (#5): a connection may also READ another Connectable
+    // project, until `days` from now (0 = no expiry). listConnections returns
+    // each connection's "grants" and the project's "readers" (other projects'
+    // connections that may read it).
+    SLOT(QString grantRead(QString connectionId, QString projectId, int days))
+    SLOT(QString revokeGrant(QString connectionId, QString projectId))
     // {"ok": true, "entries": [{"id", "connectionId", "label", "action", "detail", "outcome", "at"}]} newest first
     SLOT(QString listAccess(QString projectId))
     SLOT(QString clearAccessLog(QString projectId))

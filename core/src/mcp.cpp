@@ -59,7 +59,10 @@ QJsonArray toolList() {
                                   "Returns remembered facts and the passages that match, each with where it came from, how well it matches "
                                   "(strong or partial) and a passage number for read_passage. Says so plainly when nothing matches."},
                   {"inputSchema", schema({{"query", QJsonObject{{"type", "string"}, {"description", "What to look for, as a question or keywords"}}},
-                                          {"k", QJsonObject{{"type", "integer"}, {"description", "How many passages (1 to 10, default 5)"}}}},
+                                          {"k", QJsonObject{{"type", "integer"}, {"description", "How many passages per project (1 to 10, default 5)"}}},
+                                          {"projects", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
+                                                                   {"description", "Other projects to search too, by name: only those this connection "
+                                                                                   "may read (get_project_context lists them). This project is always searched."}}}},
                                          {"query"})},
                   {"annotations", readOnly}},
       QJsonObject{{"name", "read_passage"},
@@ -70,13 +73,15 @@ QJsonArray toolList() {
                                          {"passage"})},
                   {"annotations", readOnly}},
       QJsonObject{{"name", "get_project_context"},
-                  {"description", "A short overview of the project: its instructions, the facts remembered so far and what it holds."},
-                  {"inputSchema", schema({}, {})},
+                  {"description", "A short overview of the project: its instructions, the facts remembered so far, what it holds, "
+                                  "and which other projects this connection may read."},
+                  {"inputSchema", schema({{"project", QJsonObject{{"type", "string"}, {"description", "Another readable project (default: this one)"}}}}, {})},
                   {"annotations", readOnly}},
       QJsonObject{{"name", "list_memories"},
                   {"description", "Browse the facts remembered for this project, newest first."},
                   {"inputSchema", schema({{"filter", QJsonObject{{"type", "string"}, {"description", "Only facts containing this text"}}},
-                                          {"limit", QJsonObject{{"type", "integer"}, {"description", "How many (1 to 100, default 30)"}}}},
+                                          {"limit", QJsonObject{{"type", "integer"}, {"description", "How many (1 to 100, default 30)"}}},
+                                          {"project", QJsonObject{{"type", "string"}, {"description", "Another readable project (default: this one)"}}}},
                                          {})},
                   {"annotations", readOnly}},
       QJsonObject{{"name", "remember"},
@@ -211,48 +216,99 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
     const QJsonObject args = params.value("arguments").toObject();
     const std::string pid = session.projectId;
 
+    // 0.4.0 read grants: other projects this connection may read.
+    const auto home = store_.get_project(pid);
+    const std::string homeName = home ? home->name : std::string();
+    auto findProject = [&](const std::string& ref) -> std::optional<lc::Project> {
+      std::optional<lc::Project> byName;
+      for (const auto& p : store_.list_projects()) {
+        if (p.id == ref) return p;
+        if (lower(p.name) == lower(ref)) { if (byName) return std::nullopt; byName = p; }
+      }
+      return byName;
+    };
+    // The project an optional "project" argument names, if this connection may read it.
+    auto readable = [&](const std::string& ref, QString* why) -> std::optional<lc::Project> {
+      if (ref.empty()) return home;
+      const auto p = findProject(ref);
+      if (!p) { *why = QStringLiteral("There's no project \"%1\" this connection can see.").arg(q(ref)); return std::nullopt; }
+      const auto rc = lc::can_read(store_, connection, p->id);
+      if (!rc.ok) { *why = q(rc.reason); return std::nullopt; }
+      return p;
+    };
+    // A read in a granted project goes in THAT project's log, naming where the agent comes from.
+    auto logIn = [&](const std::string& projectId, const std::string& action, const std::string& detail, const char* outcome) {
+      if (projectId == pid) { logCall(action, detail, outcome); return; }
+      lc::log_access(store_, projectId, session.connectionId, session.label + " (from " + homeName + ")", action, detail, outcome);
+    };
+    auto grantedProjects = [&]() {
+      std::vector<std::pair<lc::Project, std::optional<int64_t>>> out;
+      for (const auto& g : lc::list_grants(store_, session.connectionId)) {
+        if (!lc::can_read(store_, connection, g.project_id).ok) continue;
+        if (const auto p = store_.get_project(g.project_id)) out.emplace_back(*p, g.expires_at);
+      }
+      return out;
+    };
+
     if (tool == "recall") {
       const std::string query = argString(args, "query");
       if (query.empty()) return rpcResult(id, textResult(QStringLiteral("Give a query to look for."), true));
       const int k = argInt(args, "k", kDefaultK, 1, kMaxK);
-      std::optional<lc::QueryVector> qv;
-      try { if (embed_) qv = embed_(pid, query); } catch (...) {}
-      const auto facts = lc::pick_facts(store_, pid, query, qv ? &*qv : nullptr, 600, 8);
-      const auto hits = lc::search_hybrid(store_, pid, query, qv ? &*qv : nullptr, 30);
-      // Weak hits only share a common word with the question: not answers.
-      std::vector<lc::SearchHit> good;
-      int weak = 0;
-      for (const auto& h : hits) {
-        if (lc::match_strength(h) == lc::Match::weak) ++weak;
-        else good.push_back(h);
+      // This project first, then the other projects asked for that it may read.
+      std::vector<lc::Project> targets;
+      if (home) targets.push_back(*home);
+      QStringList refused;
+      for (const auto& v : args.value("projects").toArray()) {
+        const std::string ref = s(v.toString());
+        if (ref.empty()) continue;
+        QString why;
+        const auto p = readable(ref, &why);
+        if (!p) { refused << why; continue; }
+        if (std::none_of(targets.begin(), targets.end(), [&](const lc::Project& t) { return t.id == p->id; })) targets.push_back(*p);
       }
-      const auto picked = lc::pick_passages(good, kTokensPerPassage * static_cast<size_t>(k), static_cast<size_t>(k), 2);
+      const bool many = targets.size() > 1;
       QString out;
-      if (!facts.empty()) {
-        out += QStringLiteral("Remembered facts:\n");
-        for (const auto& f : facts) out += QStringLiteral("- ") + clipped(f.text, kFactBytes) + QLatin1Char('\n');
-        out += QLatin1Char('\n');
+      for (const auto& target : targets) {
+        const std::string tp = target.id;
+        std::optional<lc::QueryVector> qv;
+        try { if (embed_) qv = embed_(tp, query); } catch (...) {}
+        const auto facts = lc::pick_facts(store_, tp, query, qv ? &*qv : nullptr, 600, 8);
+        const auto hits = lc::search_hybrid(store_, tp, query, qv ? &*qv : nullptr, 30);
+        // Weak hits only share a common word with the question: not answers.
+        std::vector<lc::SearchHit> good;
+        int weak = 0;
+        for (const auto& h : hits) {
+          if (lc::match_strength(h) == lc::Match::weak) ++weak;
+          else good.push_back(h);
+        }
+        const auto picked = lc::pick_passages(good, kTokensPerPassage * static_cast<size_t>(k), static_cast<size_t>(k), 2);
+        if (many) out += QStringLiteral("## Project \"%1\"%2\n").arg(q(target.name), tp == pid ? QStringLiteral(" (this one)") : QString());
+        if (!facts.empty()) {
+          out += QStringLiteral("Remembered facts:\n");
+          for (const auto& f : facts) out += QStringLiteral("- ") + clipped(f.text, kFactBytes) + QLatin1Char('\n');
+          out += QLatin1Char('\n');
+        }
+        const bool allPartial = !picked.empty() && std::none_of(picked.begin(), picked.end(), [](const lc::SearchHit& h) {
+          return lc::match_strength(h) == lc::Match::strong;
+        });
+        int n = 0;
+        for (const auto& h : picked) {
+          if (n == 0) out += allPartial ? QStringLiteral("Passages (only partial matches: check they answer the question):\n")
+                                        : QStringLiteral("Passages:\n");
+          out += QStringLiteral("[%1] %2 · %3 match · passage %4\n%5\n\n")
+                     .arg(++n)
+                     .arg(q(lc::passage_label(h)), QString::fromLatin1(lc::match_name(lc::match_strength(h))))
+                     .arg(h.passage_id)
+                     .arg(clippedPassage(h.text, kPassageBytes, h.passage_id));
+        }
+        if (picked.empty())
+          out += weak > 0 ? QStringLiteral("No passage matched well: nothing in this project's files or notes answers that. "
+                                           "Don't answer from this memory; say it isn't there.\n\n")
+                          : QStringLiteral("Nothing in this project's files or notes matches that.\n\n");
+        logIn(tp, "recall", query, "ok");
       }
-      const bool allPartial = !picked.empty() && std::none_of(picked.begin(), picked.end(), [](const lc::SearchHit& h) {
-        return lc::match_strength(h) == lc::Match::strong;
-      });
-      int n = 0;
-      for (const auto& h : picked) {
-        if (n == 0) out += allPartial ? QStringLiteral("Passages (only partial matches: check they answer the question):\n")
-                                      : QStringLiteral("Passages:\n");
-        out += QStringLiteral("[%1] %2 · %3 match · passage %4\n%5\n\n")
-                   .arg(++n)
-                   .arg(q(lc::passage_label(h)), QString::fromLatin1(lc::match_name(lc::match_strength(h))))
-                   .arg(h.passage_id)
-                   .arg(clippedPassage(h.text, kPassageBytes, h.passage_id));
-      }
-      if (picked.empty())
-        out += weak > 0 ? QStringLiteral("No passage matched well: nothing in this project's files or notes answers that. "
-                                         "Don't answer from this memory; say it isn't there.")
-                        : QStringLiteral("Nothing in this project's files or notes matches that.");
-      else if (n > 0)
-        out += QStringLiteral("To read a passage in full with the text around it, call read_passage with its passage number.");
-      logCall("recall", query, "ok");
+      if (!refused.isEmpty()) out += QStringLiteral("Not searched:\n- ") + refused.join(QStringLiteral("\n- ")) + QStringLiteral("\n\n");
+      out += QStringLiteral("To read a passage in full with the text around it, call read_passage with its passage number.");
       lc::touch_connection(store_, session.connectionId);
       return rpcResult(id, textResult(out.trimmed()));
     }
@@ -262,10 +318,17 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
       if (!v.isDouble()) return rpcResult(id, textResult(QStringLiteral("Give the passage number from recall."), true));
       const auto pid64 = static_cast<int64_t>(v.toDouble());
       const int around = argInt(args, "around", 1, 0, 3);
-      const auto parts = lc::read_passages(store_, pid, pid64, around);
+      auto parts = lc::read_passages(store_, pid, pid64, around);
+      std::string where = pid;
+      if (parts.empty())
+        for (const auto& [gp, until] : grantedProjects()) {
+          (void)until;
+          parts = lc::read_passages(store_, gp.id, pid64, around);
+          if (!parts.empty()) { where = gp.id; break; }
+        }
       if (parts.empty()) {
         logCall("read_passage", std::to_string(pid64), "error");
-        return rpcResult(id, textResult(QStringLiteral("There's no passage %1 in this project.").arg(pid64), true));
+        return rpcResult(id, textResult(QStringLiteral("There's no passage %1 in the projects this connection may read.").arg(pid64), true));
       }
       const auto& first = parts.front();
       QString out = q(first.path.empty() ? first.root_title : first.path) + QStringLiteral("\n\n");
@@ -274,13 +337,16 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
                                                                           q(lc::passage_label(h)));
         out += q(lc::clip_utf8(h.text, kPassageBytes)) + QStringLiteral("\n\n");
       }
-      logCall("read_passage", std::to_string(pid64), "ok");
+      logIn(where, "read_passage", std::to_string(pid64), "ok");
       lc::touch_connection(store_, session.connectionId);
       return rpcResult(id, textResult(out.trimmed()));
     }
 
     if (tool == "get_project_context") {
-      const auto p = store_.get_project(pid);
+      QString why;
+      const auto p = readable(argString(args, "project"), &why);
+      if (!p) return rpcResult(id, textResult(why, true));
+      const std::string pid = p->id;
       QString out = QStringLiteral("Project: %1\n").arg(p ? q(p->name) : QString());
       if (p && !p->instructions.empty()) out += QStringLiteral("Instructions: ") + clipped(p->instructions, 800) + QLatin1Char('\n');
       auto facts = lc::list_facts(store_, pid);
@@ -294,12 +360,25 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
         const auto& src = sources[i];
         out += QStringLiteral("- %1 (%2, %3 passages)\n").arg(q(src.title), q(src.kind)).arg(src.passage_count);
       }
-      logCall("get_project_context", "", "ok");
+      if (pid == session.projectId) {
+        const auto granted = grantedProjects();
+        if (!granted.empty()) {
+          out += QStringLiteral("\nThis connection may also read (recall with projects=[...]):\n");
+          for (const auto& [gp, until] : granted)
+            out += QStringLiteral("- %1%2\n").arg(q(gp.name), until ? QStringLiteral(" (until ") +
+                                                       QDateTime::fromMSecsSinceEpoch(*until).toString(Qt::ISODate) + QLatin1Char(')') : QString());
+        }
+      }
+      logIn(pid, "get_project_context", "", "ok");
       lc::touch_connection(store_, session.connectionId);
       return rpcResult(id, textResult(out.trimmed()));
     }
 
     if (tool == "list_memories") {
+      QString why;
+      const auto p = readable(argString(args, "project"), &why);
+      if (!p) return rpcResult(id, textResult(why, true));
+      const std::string pid = p->id;
       const std::string filter = lower(argString(args, "filter"));
       const int limit = argInt(args, "limit", 30, 1, 100);
       auto facts = lc::list_facts(store_, pid);
@@ -312,7 +391,7 @@ QByteArray McpEngine::handle(const QByteArray& raw, McpSession& session) {
         out += QStringLiteral("- ") + clipped(f.text, kFactBytes) + QLatin1Char('\n');
       }
       if (out.isEmpty()) out = QStringLiteral("No remembered facts match.");
-      logCall("list_memories", filter, "ok");
+      logIn(pid, "list_memories", filter, "ok");
       lc::touch_connection(store_, session.connectionId);
       return rpcResult(id, textResult(out.trimmed()));
     }
@@ -362,7 +441,7 @@ QJsonArray ownerToolList() {
       tool("set_project_access", "Make a project Connectable (agents with a connection may use it) or Private (every agent refused).",
            {{"project", project}, {"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"private", "connectable"}}}}},
            {"project", "mode"}, false),
-      tool("create_connection", "Let one agent use one Connectable project. Returns its token once, with the setup for the agent.",
+      tool("create_connection", "Let one agent use one Connectable project (its home). Returns its token once, with the setup for the agent. grant_read lets it read others too.",
            {{"project", project},
             {"label", QJsonObject{{"type", "string"}, {"description", "Who it is for, e.g. \"shrooms-agent-3\""}}},
             {"access", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"read", "read_write"}}, {"description", "Default read"}}},
@@ -373,6 +452,13 @@ QJsonArray ownerToolList() {
       tool("revoke_connection", "End a connection at once (its log entries stay).",
            {{"connection", QJsonObject{{"type", "string"}, {"description", "Connection id from list_connections"}}}},
            {"connection"}, false),
+      tool("grant_read", "Let a connection also READ another Connectable project (its writes stay in its own project).",
+           {{"connection", QJsonObject{{"type", "string"}, {"description", "Connection id"}}}, {"project", project},
+            {"days", QJsonObject{{"type", "integer"}, {"description", "Days until this grant expires (default 30, 0 = never)"}}}},
+           {"connection", "project"}, false),
+      tool("revoke_grant", "Stop a connection reading a project it was granted.",
+           {{"connection", QJsonObject{{"type", "string"}, {"description", "Connection id"}}}, {"project", project}},
+           {"connection", "project"}, false),
       tool("access_log", "What agents did in a project, newest first.",
            {{"project", project}, {"limit", QJsonObject{{"type", "integer"}, {"description", "1 to 500, default 50"}}}},
            {"project"}, true),
@@ -475,6 +561,26 @@ QByteArray McpEngine::handleOwner(const QJsonObject& req, const QJsonValue& id, 
                    .arg(q(helper_), q(socket_), q(p->name));
       return rpcResult(id, textResult(out.trimmed()));
     }
+    if (tool == "grant_read" || tool == "revoke_grant") {
+      const auto c = lc::get_connection(store_, argString(args, "connection"));
+      if (!c) return error(QStringLiteral("No such connection."));
+      const auto p = findProject(argString(args, "project"));
+      if (!p) return error(QStringLiteral("No such project (or two share that name: use its id)."));
+      const auto from = store_.get_project(c->project_id);
+      const std::string who = c->label + " (from " + (from ? from->name : std::string("?")) + ")";
+      if (tool == "revoke_grant") {
+        lc::revoke_grant(store_, c->id, p->id);
+        log(p->id, "owner:revoke_grant", who);
+        return rpcResult(id, textResult(QStringLiteral("%1 can no longer read \"%2\".").arg(q(who), q(p->name))));
+      }
+      const int days = argInt(args, "days", 30, 0, 3650);
+      std::optional<int64_t> expires;
+      if (days > 0) expires = store_.now() + static_cast<int64_t>(days) * 86400000LL;
+      lc::grant_read(store_, c->id, p->id, expires);
+      log(p->id, "owner:grant_read", who);
+      return rpcResult(id, textResult(QStringLiteral("%1 may now read \"%2\"%3.")
+                                          .arg(q(who), q(p->name), expires ? QStringLiteral(" until ") + when(*expires) : QString())));
+    }
     if (tool == "list_connections") {
       const auto p = findProject(argString(args, "project"));
       if (!p) return error(QStringLiteral("No such project (or two share that name: use its id)."));
@@ -485,6 +591,13 @@ QByteArray McpEngine::handleOwner(const QJsonObject& req, const QJsonValue& id, 
                    .arg(c.expires_at ? QStringLiteral("until ") + when(*c.expires_at) : QStringLiteral("no expiry"))
                    .arg(c.last_used_at ? QStringLiteral("last used ") + when(*c.last_used_at) : QStringLiteral("never used"))
                    .arg(c.revoked_at ? QStringLiteral(" · REVOKED") : QString());
+        for (const auto& g : lc::list_grants(store_, c.id)) {
+          const auto gp = store_.get_project(g.project_id);
+          out += QStringLiteral("    also reads %1 · %2%3\n")
+                     .arg(gp ? q(gp->name) : q(g.project_id))
+                     .arg(g.expires_at ? QStringLiteral("until ") + when(*g.expires_at) : QStringLiteral("no expiry"))
+                     .arg(g.revoked_at ? QStringLiteral(" · REVOKED") : QString());
+        }
       }
       return rpcResult(id, textResult(out.isEmpty() ? QStringLiteral("No connections.") : out.trimmed()));
     }

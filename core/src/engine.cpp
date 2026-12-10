@@ -1976,8 +1976,36 @@ QString Engine::listConnections(QString projectId) {
     if (!store_->get_project(s(projectId))) throw locobrain_core::StoreError("project not found");
     QJsonArray arr;
     const qint64 now = store_->now();
-    for (const auto& c : locobrain_core::list_connections(*store_, s(projectId))) arr.append(connectionJson(c, now));
-    return ok({{QStringLiteral("connections"), arr}});
+    auto grantJson = [&](const locobrain_core::Grant& g) {
+      const auto p = store_->get_project(g.project_id);
+      const bool active = !g.revoked_at && !(g.expires_at && *g.expires_at <= now) && p && p->privacy_mode == "connectable";
+      return QJsonObject{{QStringLiteral("projectId"), q(g.project_id)},
+                         {QStringLiteral("projectName"), p ? q(p->name) : QString()},
+                         {QStringLiteral("connectionId"), q(g.connection_id)},
+                         {QStringLiteral("expiresAt"), g.expires_at ? QJsonValue(static_cast<double>(*g.expires_at)) : QJsonValue()},
+                         {QStringLiteral("revokedAt"), g.revoked_at ? QJsonValue(static_cast<double>(*g.revoked_at)) : QJsonValue()},
+                         {QStringLiteral("active"), active}};
+    };
+    for (const auto& c : locobrain_core::list_connections(*store_, s(projectId))) {
+      QJsonObject o = connectionJson(c, now);
+      QJsonArray grants;
+      for (const auto& g : locobrain_core::list_grants(*store_, c.id)) if (!g.revoked_at) grants.append(grantJson(g));
+      o.insert(QStringLiteral("grants"), grants);
+      arr.append(o);
+    }
+    // Other projects' connections that may read this one.
+    QJsonArray readers;
+    for (const auto& g : locobrain_core::grants_on_project(*store_, s(projectId))) {
+      if (g.revoked_at) continue;
+      const auto c = locobrain_core::get_connection(*store_, g.connection_id);
+      if (!c || c->revoked_at) continue;
+      const auto from = store_->get_project(c->project_id);
+      QJsonObject o = grantJson(g);
+      o.insert(QStringLiteral("label"), q(c->label));
+      o.insert(QStringLiteral("fromProject"), from ? q(from->name) : QString());
+      readers.append(o);
+    }
+    return ok({{QStringLiteral("connections"), arr}, {QStringLiteral("readers"), readers}});
   });
 }
 
@@ -1985,6 +2013,28 @@ QString Engine::revokeConnection(QString connectionId) {
   return storeCall(store_ != nullptr, [&]() -> QString {
     locobrain_core::revoke_connection(*store_, s(connectionId));
     std::cerr << "[locobrain] agent connection revoked" << std::endl;
+    return ok();
+  });
+}
+
+QString Engine::grantRead(QString connectionId, QString projectId, int days) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    std::optional<int64_t> expires;
+    if (days > 0) expires = store_->now() + static_cast<int64_t>(std::min(days, 3650)) * 86400000LL;
+    locobrain_core::grant_read(*store_, s(connectionId), s(projectId), expires);
+    const auto c = locobrain_core::get_connection(*store_, s(connectionId));
+    const auto from = c ? store_->get_project(c->project_id) : std::nullopt;
+    locobrain_core::log_access(*store_, s(projectId), std::nullopt, "you", "grant_read",
+                               (c ? c->label : std::string()) + " (from " + (from ? from->name : std::string()) + ")", "ok");
+    std::cerr << "[locobrain] read grant added" << std::endl;
+    return ok();
+  });
+}
+
+QString Engine::revokeGrant(QString connectionId, QString projectId) {
+  return storeCall(store_ != nullptr, [&]() -> QString {
+    locobrain_core::revoke_grant(*store_, s(connectionId), s(projectId));
+    std::cerr << "[locobrain] read grant revoked" << std::endl;
     return ok();
   });
 }

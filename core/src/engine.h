@@ -91,6 +91,8 @@ public:
   QString listConnections(QString projectId);
   QString revokeConnection(QString connectionId);
   QString removeConnection(QString connectionId);
+  QString grantRead(QString connectionId, QString projectId, int days);
+  QString revokeGrant(QString connectionId, QString projectId);
   QString listAccess(QString projectId);
   QString clearAccessLog(QString projectId);
   QString backupNow();

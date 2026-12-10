@@ -59,6 +59,8 @@ public:
     std::string changePassphrase(const std::string& current, const std::string& next);
     std::string lockNow();
     std::string rotateOwnerKey();
+    std::string grantRead(const std::string& connectionId, const std::string& projectId, int64_t days);
+    std::string revokeGrant(const std::string& connectionId, const std::string& projectId);
     std::string checkBackup();
     std::string backupNow();
     std::string restoreBackup(const std::string& passphrase);

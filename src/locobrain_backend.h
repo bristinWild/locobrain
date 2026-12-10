@@ -62,6 +62,8 @@ public:
   QString changePassphrase(QString current, QString next) override;
   QString lockNow() override;
   QString rotateOwnerKey() override;
+  QString grantRead(QString connectionId, QString projectId, int days) override;
+  QString revokeGrant(QString connectionId, QString projectId) override;
   QString checkBackup() override;
   QString backupNow() override;
   QString restoreBackup(QString passphrase) override;

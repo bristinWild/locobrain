@@ -25,8 +25,27 @@ Rectangle {
     color: theme.surface
     border.color: theme.border
 
+    // The token panel belongs to the project it was made in: drop it when another project opens.
+    Connections {
+        target: card.store
+        function onSelectedProjectIdChanged() { card.created = null; card.resetForm() }
+    }
+
     function resetForm() { mode = ""; error = ""; busy = false; access = "read"; days = 30; nameField.text = "" }
     function when(ms) { return ms ? Qt.formatDateTime(new Date(ms), "d MMM, HH:mm") : "" }
+    // 0.4.0 read grants: other Connectable projects a connection could also read.
+    function grantCandidates(c) {
+        var out = []
+        var have = {}
+        for (var i = 0; i < (c.grants || []).length; i++) have[c.grants[i].projectId] = true
+        for (var j = 0; j < store.projects.length; j++) {
+            var p = store.projects[j]
+            if (p.id === store.selectedProjectId || have[p.id] || p.privacyMode !== "connectable") continue
+            out.push(p)
+        }
+        return out
+    }
+    function untilText(ms) { return ms ? "until " + Qt.formatDateTime(new Date(ms), "d MMM") : "no expiry" }
     function accessText(a) { return a === "read_write" ? "Read and write" : "Read only" }
     function connectionNote(c) {
         if (c.revokedAt) return "Revoked " + when(c.revokedAt)
@@ -44,7 +63,9 @@ Rectangle {
              : e.action === "owner:create_project" ? "created this project"
              : e.action === "owner:set_project_access" ? "set access to " + e.detail
              : e.action === "owner:create_connection" ? "connected an agent"
-             : e.action === "owner:revoke_connection" ? "revoked a connection" : e.action
+             : e.action === "owner:revoke_connection" ? "revoked a connection"
+             : e.action === "owner:grant_read" || e.action === "grant_read" ? "let an agent from another project read this one"
+             : e.action === "owner:revoke_grant" ? "stopped an agent from another project reading this one" : e.action
     }
     function create() {
         if (busy) return
@@ -197,6 +218,69 @@ Rectangle {
                         PillButton { visible: conn.modelData.active; theme: card.theme; tiny: true; text: "Revoke"; onClicked: card.store.revokeConnection(conn.modelData.id) }
                         PillButton { visible: !conn.modelData.active; theme: card.theme; tiny: true; kind: "ghost"; text: "Remove"; onClicked: card.store.removeConnection(conn.modelData.id) }
                     }
+                }
+            }
+            // 0.4.0: what each connection may also read (writes stay in this project)
+            Repeater {
+                model: card.store.connections
+                delegate: ColumnLayout {
+                    id: grantBox
+                    required property var modelData
+                    property bool picking: false
+                    visible: modelData.active && ((modelData.grants || []).length > 0 || card.grantCandidates(modelData).length > 0)
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Text {
+                        text: grantBox.modelData.label + " may also read"
+                        visible: (grantBox.modelData.grants || []).length > 0
+                        color: card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 11
+                    }
+                    Repeater {
+                        model: grantBox.modelData.grants || []
+                        delegate: RowLayout {
+                            required property var modelData
+                            spacing: 8
+                            opacity: modelData.active ? 1 : 0.6
+                            Text { text: modelData.projectName + " · read only · " + card.untilText(modelData.expiresAt) + (modelData.active ? "" : " · not active"); color: card.theme.text; font.family: card.theme.font; font.pixelSize: 12 }
+                            PillButton { theme: card.theme; tiny: true; kind: "ghost"; text: "Stop"; onClicked: card.store.revokeGrant(grantBox.modelData.id, modelData.projectId) }
+                        }
+                    }
+                    PillButton {
+                        visible: !grantBox.picking && card.grantCandidates(grantBox.modelData).length > 0
+                        theme: card.theme; tiny: true; icon: "plus"; text: "Let " + grantBox.modelData.label + " read another project"
+                        onClicked: grantBox.picking = true
+                    }
+                    Flow {
+                        visible: grantBox.picking
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text { text: "Read for 30 days:"; color: card.theme.textSecondary; font.family: card.theme.font; font.pixelSize: 12 }
+                        Repeater {
+                            model: grantBox.picking ? card.grantCandidates(grantBox.modelData) : []
+                            delegate: PillButton {
+                                required property var modelData
+                                theme: card.theme; tiny: true; text: modelData.name
+                                onClicked: { card.store.grantRead(grantBox.modelData.id, modelData.id, 30); grantBox.picking = false }
+                            }
+                        }
+                        PillButton { theme: card.theme; tiny: true; kind: "ghost"; text: "Cancel"; onClicked: grantBox.picking = false }
+                    }
+                }
+            }
+
+            // 0.4.0: agents from other projects that may read this one
+            Text {
+                visible: card.store.readers.length > 0
+                text: "Read by agents of other projects"; color: card.theme.text; font.family: card.theme.font; font.pixelSize: 13; font.weight: Font.Medium
+            }
+            Repeater {
+                model: card.store.readers
+                delegate: RowLayout {
+                    required property var modelData
+                    spacing: 8
+                    opacity: modelData.active ? 1 : 0.6
+                    Text { text: modelData.label + " (from " + modelData.fromProject + ") · read only · " + card.untilText(modelData.expiresAt); color: card.theme.text; font.family: card.theme.font; font.pixelSize: 12 }
+                    PillButton { theme: card.theme; tiny: true; kind: "ghost"; text: "Stop"; onClicked: card.store.revokeGrant(modelData.connectionId, modelData.projectId) }
                 }
             }
 

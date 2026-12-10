@@ -312,6 +312,16 @@ std::string LocobrainCoreImpl::clearAccessLog(const std::string& projectId) {
     return onEngine(engine_, [&] { return engine_->clearAccessLog(q(projectId)).toStdString(); });
 }
 
+std::string LocobrainCoreImpl::grantRead(const std::string& connectionId, const std::string& projectId, int64_t days) {
+    LB_GUARD();
+    return onEngine(engine_, [&] { return engine_->grantRead(q(connectionId), q(projectId), static_cast<int>(days)).toStdString(); });
+}
+
+std::string LocobrainCoreImpl::revokeGrant(const std::string& connectionId, const std::string& projectId) {
+    LB_GUARD();
+    return onEngine(engine_, [&] { return engine_->revokeGrant(q(connectionId), q(projectId)).toStdString(); });
+}
+
 std::string LocobrainCoreImpl::rotateOwnerKey() {
     LB_GUARD();
     return onEngine(engine_, [&] { return engine_->rotateOwnerKey().toStdString(); });

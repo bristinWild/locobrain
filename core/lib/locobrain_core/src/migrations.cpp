@@ -163,6 +163,19 @@ CREATE TABLE access_log (
 );
 CREATE INDEX access_by_project ON access_log(project_id, at);
 )sql",
+    // 5: 0.4.0 read grants (#5). A connection keeps its one home project and
+    // may also READ other Connectable projects, each grant with its own expiry.
+    R"sql(
+CREATE TABLE connection_grants (
+  connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+  project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  expires_at    INTEGER,
+  created_at    INTEGER NOT NULL,
+  revoked_at    INTEGER,
+  PRIMARY KEY (connection_id, project_id)
+);
+CREATE INDEX grants_by_project ON connection_grants(project_id);
+)sql",
 };
 
 constexpr int kStepCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));

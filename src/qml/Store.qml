@@ -210,7 +210,7 @@ QtObject {
     }
     // Forget what was on screen so nothing stays visible after locking.
     function projectsReset() {
-        conversations = []; conversation = null; sources = []; facts = []; connections = []; accessLog = []
+        conversations = []; conversation = null; sources = []; facts = []; connections = []; readers = []; accessLog = []
         messages.clear()
         selectedProjectId = ""
         page = "home"
@@ -244,7 +244,8 @@ QtObject {
     // The door's state: {state: off | listening, socket, helper, helperFound, seq}
     readonly property var agents: parse(backend ? backend.agentJson : "") || ({ state: "off" })
     readonly property bool connectable: currentProject ? currentProject.privacyMode === "connectable" : false
-    property var connections: []       // [{id, label, access, expiresAt, createdAt, lastUsedAt, revokedAt, active}]
+    property var connections: []       // [{id, label, access, expiresAt, createdAt, lastUsedAt, revokedAt, active, grants: [...]}]
+    property var readers: []           // 0.4.0: other projects' connections that may read this one
     property var accessLog: []         // [{id, label, action, detail, outcome, at}] newest first
     property double lastAgentSeq: 0
     // An agent did something: reload what the page shows.
@@ -256,8 +257,12 @@ QtObject {
     }
     function refreshConnections() {
         var pid = selectedProjectId
-        if (!ready || !pid || !backend) { connections = []; return }
-        quiet(backend.listConnections(pid), function (v) { if (store.selectedProjectId === pid) store.connections = v.connections || [] })
+        if (!ready || !pid || !backend) { connections = []; readers = []; return }
+        quiet(backend.listConnections(pid), function (v) {
+            if (store.selectedProjectId !== pid) return
+            store.connections = v.connections || []
+            store.readers = v.readers || []
+        })
     }
     function refreshAccess() {
         var pid = selectedProjectId
@@ -279,13 +284,19 @@ QtObject {
         }, function (err) { done(false, err) })
     }
     function revokeConnection(id) { call(backend.revokeConnection(id), function () { store.refreshConnections(); store.notice("Connection revoked", false) }) }
+    function grantRead(connectionId, projectId, days) {
+        call(backend.grantRead(connectionId, projectId, days), function () { store.refreshConnections(); store.refreshAccess(); store.notice("It can now read that project too", false) })
+    }
+    function revokeGrant(connectionId, projectId) {
+        call(backend.revokeGrant(connectionId, projectId), function () { store.refreshConnections(); store.notice("Reading stopped", false) })
+    }
     function removeConnection(id) { call(backend.removeConnection(id), function () { store.refreshConnections() }) }
     function clearAccessLog() { call(backend.clearAccessLog(selectedProjectId), function () { store.refreshAccess(); store.notice("Activity cleared", false) }) }
 
     // ── Projects ─────────────────────────────────────────────────────────────
     function openProject(id) {
         leaveChat()
-        if (selectedProjectId !== id) { conversations = []; sources = []; facts = []; connections = []; accessLog = [] }
+        if (selectedProjectId !== id) { conversations = []; sources = []; facts = []; connections = []; readers = []; accessLog = [] }
         selectedProjectId = id
         page = "project"
         refreshConversations()

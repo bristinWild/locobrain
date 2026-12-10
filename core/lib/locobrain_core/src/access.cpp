@@ -195,6 +195,89 @@ void delete_connection(Store& store, const std::string& id) {
   if (store.db().changes() == 0) throw StoreError("connection not found");
 }
 
+namespace {
+
+Grant read_grant(const Stmt& st) {
+  Grant g;
+  g.connection_id = st.text(0);
+  g.project_id = st.text(1);
+  if (!st.is_null(2)) g.expires_at = st.integer(2);
+  g.created_at = st.integer(3);
+  if (!st.is_null(4)) g.revoked_at = st.integer(4);
+  return g;
+}
+
+constexpr const char* kGrantColumns = "connection_id, project_id, expires_at, created_at, revoked_at";
+
+}  // namespace
+
+void grant_read(Store& store, const std::string& connection_id, const std::string& project_id,
+                std::optional<int64_t> expires_at) {
+  const auto c = get_connection(store, connection_id);
+  if (!c) throw StoreError("connection not found");
+  if (c->revoked_at) throw StoreError("This connection was revoked.");
+  if (c->project_id == project_id) throw StoreError("That is the connection's own project.");
+  const auto p = store.get_project(project_id);
+  if (!p) throw StoreError("project not found");
+  if (p->privacy_mode != "connectable") throw StoreError("Make that project Connectable first.");
+  auto st = store.db().prepare(
+      "INSERT INTO connection_grants(connection_id, project_id, expires_at, created_at, revoked_at) "
+      "VALUES(?1, ?2, ?3, ?4, NULL) "
+      "ON CONFLICT(connection_id, project_id) DO UPDATE SET expires_at = excluded.expires_at, "
+      "created_at = excluded.created_at, revoked_at = NULL");
+  st.bind(1, connection_id).bind(2, project_id);
+  if (expires_at) st.bind(3, *expires_at); else st.bind_null(3);
+  st.bind(4, store.now()).run();
+}
+
+void revoke_grant(Store& store, const std::string& connection_id, const std::string& project_id) {
+  store.db().prepare("UPDATE connection_grants SET revoked_at = ?3 WHERE connection_id = ?1 AND project_id = ?2 "
+                     "AND revoked_at IS NULL")
+      .bind(1, connection_id).bind(2, project_id).bind(3, store.now()).run();
+  if (store.db().changes() == 0) throw StoreError("grant not found");
+}
+
+std::vector<Grant> list_grants(Store& store, const std::string& connection_id) {
+  auto st = store.db().prepare(std::string("SELECT ") + kGrantColumns +
+                               " FROM connection_grants WHERE connection_id = ?1 ORDER BY created_at DESC, project_id");
+  st.bind(1, connection_id);
+  std::vector<Grant> out;
+  while (st.step()) out.push_back(read_grant(st));
+  return out;
+}
+
+std::vector<Grant> grants_on_project(Store& store, const std::string& project_id) {
+  auto st = store.db().prepare(std::string("SELECT ") + kGrantColumns +
+                               " FROM connection_grants WHERE project_id = ?1 ORDER BY created_at DESC, connection_id");
+  st.bind(1, project_id);
+  std::vector<Grant> out;
+  while (st.step()) out.push_back(read_grant(st));
+  return out;
+}
+
+ReadCheck can_read(Store& store, const Connection& c, const std::string& project_id) {
+  ReadCheck r;
+  if (project_id == c.project_id) {
+    const auto a = judge(store, c);
+    r.ok = a.ok;
+    r.home = true;
+    r.reason = a.reason;
+    return r;
+  }
+  const auto p = store.get_project(project_id);
+  if (!p) { r.reason = "There is no such project."; return r; }
+  auto st = store.db().prepare(std::string("SELECT ") + kGrantColumns +
+                               " FROM connection_grants WHERE connection_id = ?1 AND project_id = ?2");
+  st.bind(1, c.id).bind(2, project_id);
+  if (!st.step()) { r.reason = "This connection may not read \"" + p->name + "\"."; return r; }
+  const Grant g = read_grant(st);
+  if (g.revoked_at) { r.reason = "Reading \"" + p->name + "\" was revoked in LocoBrain."; return r; }
+  if (g.expires_at && *g.expires_at <= store.now()) { r.reason = "Reading \"" + p->name + "\" has expired."; return r; }
+  if (p->privacy_mode != "connectable") { r.reason = "\"" + p->name + "\" is Private in LocoBrain."; return r; }
+  r.ok = true;
+  return r;
+}
+
 Auth authenticate(Store& store, std::string_view token) {
   Auth none;
   none.reason = "That token isn't valid.";

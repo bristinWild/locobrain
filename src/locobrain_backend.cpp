@@ -282,6 +282,14 @@ QString LocobrainBackend::lockNow() {
   return forward([&](logos::CallError* e, Timeout t) { return modules().locobrain_core.lockNow(e, t); });
 }
 
+QString LocobrainBackend::grantRead(QString connectionId, QString projectId, int days) {
+  return forward([&](logos::CallError* e, Timeout t) { return modules().locobrain_core.grantRead(connectionId, projectId, days, e, t); });
+}
+
+QString LocobrainBackend::revokeGrant(QString connectionId, QString projectId) {
+  return forward([&](logos::CallError* e, Timeout t) { return modules().locobrain_core.revokeGrant(connectionId, projectId, e, t); });
+}
+
 QString LocobrainBackend::rotateOwnerKey() {
   return forward([&](logos::CallError* e, Timeout t) { return modules().locobrain_core.rotateOwnerKey(e, t); });
 }

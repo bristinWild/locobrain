@@ -60,6 +60,36 @@ Auth authenticate(Store& store, std::string_view token);
 Auth recheck(Store& store, const std::string& connection_id);
 void touch_connection(Store& store, const std::string& id);
 
+// ── Read grants (0.4.0, #5) ──────────────────────────────────────────────────
+// A connection may also READ other projects than its own: each grant names one
+// project, has its own expiry and can be revoked. Writing (remember) stays in
+// the home project. A granted project must be Connectable at every call, like
+// the home project; the connection itself must still be valid too.
+
+struct Grant {
+  std::string connection_id;
+  std::string project_id;
+  std::optional<int64_t> expires_at;
+  int64_t created_at = 0;
+  std::optional<int64_t> revoked_at;
+};
+
+// Grants (or renews) read access. Throws StoreError: unknown connection or
+// project, the connection's own project, a Private project.
+void grant_read(Store& store, const std::string& connection_id, const std::string& project_id,
+                std::optional<int64_t> expires_at);
+void revoke_grant(Store& store, const std::string& connection_id, const std::string& project_id);
+std::vector<Grant> list_grants(Store& store, const std::string& connection_id);         // newest first
+std::vector<Grant> grants_on_project(Store& store, const std::string& project_id);      // newest first
+
+struct ReadCheck {
+  bool ok = false;
+  bool home = false;          // the connection's own project
+  std::string reason;         // when !ok: a sentence for the agent
+};
+// May this (already authenticated) connection read `project_id` now?
+ReadCheck can_read(Store& store, const Connection& connection, const std::string& project_id);
+
 // ── Access log ───────────────────────────────────────────────────────────────
 
 struct AccessEntry {

@@ -60,6 +60,8 @@ module locobrain_core {
   method clearAccessLog(projectId: tstr) -> tstr
   method windowClosed() -> tstr
   method rotateOwnerKey() -> tstr
+  method grantRead(connectionId: tstr, projectId: tstr, days: int) -> tstr
+  method revokeGrant(connectionId: tstr, projectId: tstr) -> tstr
   method prop(name: tstr) -> tstr
   method snapshot() -> tstr
 

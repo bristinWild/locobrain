@@ -173,8 +173,52 @@ void test_owner_key() {
   CHECK(k2 != k1 && check_owner_key(store, k2) && !check_owner_key(store, k1));   // rotation ends the old key
 }
 
+void test_grants() {
+  Clock clock;
+  Store s(":memory:", clock.fn());
+  auto home = s.create_project("Home");
+  auto other = s.create_project("Other");
+  auto hidden = s.create_project("Hidden");
+  s.set_project_privacy(home.id, "connectable");
+  auto made = create_connection(s, home.id, "agent", "read", std::nullopt);
+  const auto& c = made.connection;
+
+  CHECK(can_read(s, c, home.id).ok && can_read(s, c, home.id).home);
+  CHECK(!can_read(s, c, other.id).ok);                        // no grant
+  bool threw = false;
+  try { grant_read(s, c.id, other.id, std::nullopt); } catch (const StoreError&) { threw = true; }
+  CHECK(threw);                                               // Private projects can't be granted
+  threw = false;
+  try { grant_read(s, c.id, home.id, std::nullopt); } catch (const StoreError&) { threw = true; }
+  CHECK(threw);                                               // nor the home project
+
+  s.set_project_privacy(other.id, "connectable");
+  grant_read(s, c.id, other.id, clock.t + 1000);
+  CHECK(can_read(s, c, other.id).ok && !can_read(s, c, other.id).home);
+  CHECK(!can_read(s, c, hidden.id).ok);
+  CHECK_EQ(list_grants(s, c.id).size(), size_t(1));
+  CHECK_EQ(grants_on_project(s, other.id).size(), size_t(1));
+
+  s.set_project_privacy(other.id, "private");                // Private shuts reading at once
+  CHECK(!can_read(s, c, other.id).ok);
+  s.set_project_privacy(other.id, "connectable");
+  clock.t += 2000;                                            // the grant expires on its own
+  CHECK(!can_read(s, c, other.id).ok);
+  grant_read(s, c.id, other.id, std::nullopt);                // renewed, no expiry
+  CHECK(can_read(s, c, other.id).ok);
+  revoke_grant(s, c.id, other.id);
+  CHECK(!can_read(s, c, other.id).ok);
+  CHECK(list_grants(s, c.id)[0].revoked_at.has_value());
+
+  revoke_connection(s, c.id);                                 // a revoked connection gets no new grants
+  threw = false;
+  try { grant_read(s, c.id, other.id, std::nullopt); } catch (const StoreError&) { threw = true; }
+  CHECK(threw);
+}
+
 void test_access() {
   test_hash_and_token();
+  test_grants();
   test_owner_key();
   test_connections();
   test_log_and_author();
